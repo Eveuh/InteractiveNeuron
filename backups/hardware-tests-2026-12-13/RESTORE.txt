@@ -1,0 +1,22 @@
+Hardware test backups — 2026-12-13
+
+The active Application/application.c was restored to its pre-hardware-test state.
+It contains the neuron settling/pulse capture and UART menu.
+The active Application/hardware_map.h retains confirmed GPIO and LED-bit assignments only.
+
+Saved applications:
+  automatic-scan/ : named LEDs scan one by one, soma stays on, unused outputs skipped.
+  manual-mapping/: interactive UART LED/touch mapper with confirmed default names.
+  pre-hardware/  : restored baseline and standalone hardware_map.h.
+
+To restore one version:
+1. Copy BOTH application.c and hardware_map.h from that subfolder into Application/.
+   Preserve any newer work before replacing files.
+2. Build and flash using the existing project.
+3. Open UART at 115200 baud and reset.
+
+The automatic/manual snapshots keep all their helper code in application.c.
+Their header declares mapping arrays that those snapshot applications define.
+Always restore the matching header with a snapshot application.
+These backup files are outside the explicit CMake source list and are not compiled.
+The prototype GPIO driver is absent from the pre-hardware baseline; hardware_map.h only records assignments.

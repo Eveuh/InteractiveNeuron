@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-13",
+  "files": {
+    "automatic-scan/application.c": "e0ac6ff61bd386e0177cfdbd8359b63d45593fb1d1a6f8b63e6f7e99080a1640",
+    "automatic-scan/hardware_map.h": "5cf1d02ac6b355f417834c925ce6765a03cca231b907f7dd06a2502c8fb1d03b",
+    "manual-mapping/application.c": "c4693e2a1debd4850736c2f37b32fe68d0469261e91c4cbd73271de2b7d7f7e8",
+    "manual-mapping/hardware_map.h": "5cf1d02ac6b355f417834c925ce6765a03cca231b907f7dd06a2502c8fb1d03b",
+    "pre-hardware/application.c": "4d30c16312671a2b5470881d1a9a35f2e7f3f2460e3428a2fa8758c9c5ad3a29",
+    "pre-hardware/hardware_map.h": "03a269dddd25a2e0e96e73fc8f8e9ad056a417fb77026d8e551e2205ddfd7ad2"
+  }
+}
