@@ -225,3 +225,31 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* huart)
 /* USER CODE BEGIN 1 */
 
 /* USER CODE END 1 */
+
+void HAL_ADC_MspInit(ADC_HandleTypeDef *hadc) {
+  if (hadc->Instance != ADC1) return;
+  RCC_PeriphCLKInitTypeDef clock = {0};
+  clock.PeriphClockSelection = RCC_PERIPHCLK_ADC;
+  clock.AdcClockSelection = RCC_ADCCLKSOURCE_PLLSAI1;
+  clock.PLLSAI1.PLLSAI1Source = RCC_PLLSOURCE_MSI;
+  clock.PLLSAI1.PLLSAI1M = 1;
+  clock.PLLSAI1.PLLSAI1N = 16;
+  clock.PLLSAI1.PLLSAI1P = RCC_PLLP_DIV7;
+  clock.PLLSAI1.PLLSAI1Q = RCC_PLLQ_DIV2;
+  clock.PLLSAI1.PLLSAI1R = RCC_PLLR_DIV2;
+  clock.PLLSAI1.PLLSAI1ClockOut = RCC_PLLSAI1_ADC1CLK;
+  if (HAL_RCCEx_PeriphCLKConfig(&clock) != HAL_OK) Error_Handler();
+  __HAL_RCC_ADC_CLK_ENABLE();
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  GPIO_InitTypeDef gpio = {0};
+  gpio.Pin = GPIO_PIN_4;
+  gpio.Mode = GPIO_MODE_ANALOG_ADC_CONTROL;
+  gpio.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(GPIOA, &gpio);
+}
+
+void HAL_ADC_MspDeInit(ADC_HandleTypeDef *hadc) {
+  if (hadc->Instance != ADC1) return;
+  __HAL_RCC_ADC_CLK_DISABLE();
+  HAL_GPIO_DeInit(GPIOA, GPIO_PIN_4);
+}

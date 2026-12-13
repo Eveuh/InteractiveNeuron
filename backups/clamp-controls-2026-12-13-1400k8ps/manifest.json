@@ -1,0 +1,82 @@
+[
+  {
+    "path": "Application/potentiometer.h",
+    "existed": false,
+    "new_sha256": "c09befbe75ef2307bda41bd104b98b9d0aacfbcc7584b3aad174000db712ffab"
+  },
+  {
+    "path": "Application/potentiometer.c",
+    "existed": false,
+    "new_sha256": "d4a15d8c7e57c0cb770cd89298911c2f657c381fdf596e155ae7aa2968bb9c1f"
+  },
+  {
+    "path": "Application/application.c",
+    "existed": true,
+    "new_sha256": "84f496b938155375826952d5264e7dadb349a48babd0e38dd026e547ac5b0fc4"
+  },
+  {
+    "path": "Application/menu.h",
+    "existed": true,
+    "new_sha256": "ae17c19e0a626adee1b548a532a1ed6e6cec9348c8cbc3a067acc3ff0240cc09"
+  },
+  {
+    "path": "Application/menu.c",
+    "existed": true,
+    "new_sha256": "8058e9b4640581dbfaa6746a7f05c06cb32997b70dc532767b9753ab51c49a4b"
+  },
+  {
+    "path": "Core/Src/main.c",
+    "existed": true,
+    "new_sha256": "faa94164a038e3f0e2767dcef20c8824e32c9ee4016a7b1f02cec9ecedaa852e"
+  },
+  {
+    "path": "Core/Inc/main.h",
+    "existed": true,
+    "new_sha256": "7a636632db5458d3446793e94932bb878babe710b628db7c314ee039302722b8"
+  },
+  {
+    "path": "Core/Inc/stm32l4xx_hal_conf.h",
+    "existed": true,
+    "new_sha256": "c646840acfc015ed6d03541346c09ce155fe4074ea0dd36e35d448328ee1fd87"
+  },
+  {
+    "path": "Core/Src/stm32l4xx_hal_msp.c",
+    "existed": true,
+    "new_sha256": "b504819656ebc138ca0aef87c0d234844e7ad0f93828609123a74a0c752a4cce"
+  },
+  {
+    "path": "CMakeLists.txt",
+    "existed": true,
+    "new_sha256": "6263ca984b9325e72c9faa4827effb99c71340eabe3b027df18f12f93aa5dea4"
+  },
+  {
+    "path": "cmake/stm32cubemx/CMakeLists.txt",
+    "existed": true,
+    "new_sha256": "14143846adca1749406966ffd2cbd233632d7291b7c08f98a2286c9ee15b2dfa"
+  },
+  {
+    "path": "Drivers/STM32L4xx_HAL_Driver/Src/stm32l4xx_hal_adc.c",
+    "existed": false,
+    "new_sha256": "19e725d29055b063e72f4f77d8e872135a184869cfe6bff5df7b658988b600f0"
+  },
+  {
+    "path": "Drivers/STM32L4xx_HAL_Driver/Src/stm32l4xx_hal_adc_ex.c",
+    "existed": false,
+    "new_sha256": "98ca0f0056821369c7fb18c3922af209715e6baebab6d1cbe7a4a112fbffdce7"
+  },
+  {
+    "path": "Drivers/STM32L4xx_HAL_Driver/Inc/stm32l4xx_hal_adc.h",
+    "existed": false,
+    "new_sha256": "4a37ddcb0606f4cfb0807aaf67a19181213b58dd0635fd225509eb6bdf36537b"
+  },
+  {
+    "path": "Drivers/STM32L4xx_HAL_Driver/Inc/stm32l4xx_hal_adc_ex.h",
+    "existed": false,
+    "new_sha256": "43c18ed676beeac7c33ebfd0ca3a388948331c32a7ba44d6062a89366a3fa6d4"
+  },
+  {
+    "path": "Drivers/STM32L4xx_HAL_Driver/Inc/stm32l4xx_ll_adc.h",
+    "existed": false,
+    "new_sha256": "8981b7e80c814c02054f1f2fb605122e2204a3154139970ed0023fc4308c5756"
+  }
+]

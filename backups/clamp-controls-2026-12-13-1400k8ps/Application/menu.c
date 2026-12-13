@@ -1,0 +1,201 @@
+/**
+ * @file menu.c
+ * @brief handle the menu and the mode selection
+ * @author Eve Marceau
+ */
+
+#include "menu.h"
+#include <stdio.h>
+
+void menu_init(MenuState *menu) {
+  menu->running_modes.clamp = CURRENT_CLAMP;
+  menu->running_modes.stimulus = ELECTRICAL;
+  menu->selected_modes.clamp = CURRENT_CLAMP;
+  menu->selected_modes.stimulus = ELECTRICAL;
+  menu->highlighted_modes.clamp = CURRENT_CLAMP;
+  menu->highlighted_modes.stimulus = ELECTRICAL;
+  menu->screen = SHOW_SELECTION;
+}
+
+void menu_enter(MenuState *menu) {
+  switch (menu->screen) {
+    case SHOW_SELECTION:
+      menu->selected_modes = menu->running_modes;
+      menu->highlighted_modes = menu->running_modes;
+      menu->screen = SELECT_CLAMP;
+      break;
+    case SELECT_CLAMP:
+      menu->selected_modes.clamp = menu->highlighted_modes.clamp;
+      menu->screen = SELECT_STIMULUS;
+      break;
+    case SELECT_STIMULUS:
+      menu->selected_modes.stimulus = menu->highlighted_modes.stimulus;
+      menu->screen = CONFIRM_SELECTION;
+      break;
+    case CONFIRM_SELECTION:
+      menu->running_modes = menu->selected_modes;
+      menu->screen = SHOW_SELECTION;
+      break;
+  };
+}
+
+void menu_up(MenuState *menu) {
+  switch (menu->screen) {
+    case SHOW_SELECTION:
+      break;
+    case SELECT_CLAMP:
+      if (menu->highlighted_modes.clamp == CURRENT_CLAMP) {
+        menu->highlighted_modes.clamp = VOLTAGE_CLAMP;
+      } else if (menu->highlighted_modes.clamp == VOLTAGE_CLAMP) {
+        menu->highlighted_modes.clamp = CURRENT_CLAMP;
+      }
+      break;
+    case SELECT_STIMULUS:
+      if (menu->highlighted_modes.stimulus == ELECTRICAL) {
+        menu->highlighted_modes.stimulus = MECHANICAL;
+      } else if (menu->highlighted_modes.stimulus == SYNAPTIC) {
+        menu->highlighted_modes.stimulus = ELECTRICAL;
+      } else if (menu->highlighted_modes.stimulus == MECHANICAL) {
+        menu->highlighted_modes.stimulus = SYNAPTIC;
+      }
+      break;
+    case CONFIRM_SELECTION:
+      break;
+  };
+}
+
+void menu_down(MenuState *menu) {
+  switch (menu->screen) {
+    case SHOW_SELECTION:
+      break;
+    case SELECT_CLAMP:
+      if (menu->highlighted_modes.clamp == CURRENT_CLAMP) {
+        menu->highlighted_modes.clamp = VOLTAGE_CLAMP;
+      } else if (menu->highlighted_modes.clamp == VOLTAGE_CLAMP) {
+        menu->highlighted_modes.clamp = CURRENT_CLAMP;
+      }
+      break;
+    case SELECT_STIMULUS:
+      if (menu->highlighted_modes.stimulus == ELECTRICAL) {
+        menu->highlighted_modes.stimulus = SYNAPTIC;
+      } else if (menu->highlighted_modes.stimulus == SYNAPTIC) {
+        menu->highlighted_modes.stimulus = MECHANICAL;
+      } else if (menu->highlighted_modes.stimulus == MECHANICAL) {
+        menu->highlighted_modes.stimulus = ELECTRICAL;
+      }
+      break;
+    case CONFIRM_SELECTION:
+      break;
+  };
+}
+
+static const char *clamp_name(Clamp clamp) {
+  switch (clamp) {
+    case CURRENT_CLAMP:
+      return "Current clamp";
+    case VOLTAGE_CLAMP:
+      return "Voltage clamp";
+    default:
+      return "Unknown clamp";
+  }
+}
+
+static const char *stimulus_name(Stimulus stimulus, Clamp clamp) {
+  switch (stimulus) {
+    case ELECTRICAL:
+      return clamp == CURRENT_CLAMP ? "Current pulse" : "Voltage step";
+
+    case SYNAPTIC:
+      return "Synaptic inputs";
+
+    case MECHANICAL:
+      return "Mechanical stimulation";
+
+    default:
+      return "Unknown stimulus";
+  }
+}
+
+// Each row has 46 content characters, with one space on each side.
+static void menu_border(void) {
+  printf("+------------------------------------------------+\r\n");
+}
+
+static void menu_line(const char *text) {
+  printf("| %-46.46s |\r\n", text);
+}
+
+static void menu_field(const char *label, const char *value) {
+  printf("| %-12.12s%-34.34s |\r\n", label, value);
+}
+
+static void menu_option(char marker, const char *text) {
+  printf("| %c %-44.44s |\r\n", marker, text);
+}
+
+void menu_print(const MenuState *menu) {
+  printf("\r\n");
+  menu_border();
+
+  switch (menu->screen) {
+    case SHOW_SELECTION:
+      menu_line("Current configuration");
+      menu_border();
+      menu_line("");
+      menu_field("Clamp:", clamp_name(menu->running_modes.clamp));
+      menu_field("Experiment:", stimulus_name(menu->running_modes.stimulus, menu->running_modes.clamp));
+      menu_line("");
+      menu_border();
+      menu_line("ENTER: Change selection");
+      if (menu->running_modes.clamp == CURRENT_CLAMP && menu->running_modes.stimulus == ELECTRICAL) {
+        menu_line("RIGHT: Run pulse (10 uA/cm2, 1 ms)");
+      } else {
+        menu_line("RIGHT: Experiment not available yet");
+      }
+      break;
+
+    case SELECT_CLAMP:
+      menu_line("Choose clamp");
+      menu_border();
+      menu_line("");
+      menu_option(menu->highlighted_modes.clamp == CURRENT_CLAMP ? '>' : ' ', "Current clamp");
+      menu_option(menu->highlighted_modes.clamp == VOLTAGE_CLAMP ? '>' : ' ', "Voltage clamp");
+      menu_line("");
+      menu_border();
+      menu_line("UP/DOWN: Browse    ENTER: Select");
+      break;
+
+    case SELECT_STIMULUS:
+      menu_line("Choose experiment");
+      menu_border();
+      menu_field("Clamp:", clamp_name(menu->selected_modes.clamp));
+      menu_line("");
+      menu_option(menu->highlighted_modes.stimulus == ELECTRICAL ? '>' : ' ',
+                  stimulus_name(ELECTRICAL, menu->selected_modes.clamp));
+      menu_option(menu->highlighted_modes.stimulus == SYNAPTIC ? '>' : ' ',
+                  stimulus_name(SYNAPTIC, menu->selected_modes.clamp));
+      menu_option(menu->highlighted_modes.stimulus == MECHANICAL ? '>' : ' ',
+                  stimulus_name(MECHANICAL, menu->selected_modes.clamp));
+      menu_line("");
+      menu_border();
+      menu_line("UP/DOWN: Browse    ENTER: Select");
+      break;
+
+    case CONFIRM_SELECTION:
+      menu_line("Apply these settings?");
+      menu_border();
+      menu_line("");
+      menu_field("Clamp:", clamp_name(menu->selected_modes.clamp));
+      menu_field("Experiment:", stimulus_name(menu->selected_modes.stimulus, menu->selected_modes.clamp));
+      menu_line("");
+      menu_border();
+      menu_line("ENTER: Apply");
+      break;
+
+    default:
+      menu_line("Unknown menu screen");
+      break;
+  }
+
+  menu_border();
+}

@@ -6,6 +6,9 @@
 #ifndef MENU_H
 #define MENU_H
 
+#include <stdbool.h>
+#include <stdint.h>
+
 typedef enum {
   CURRENT_CLAMP,
   VOLTAGE_CLAMP
@@ -34,6 +37,8 @@ typedef struct {
   Modes selected_modes;
   Modes highlighted_modes;
   ScreenState screen;
+  uint32_t potentiometer_raw;
+  bool potentiometer_valid;
 } MenuState;
 
 void menu_init(MenuState *menu);
