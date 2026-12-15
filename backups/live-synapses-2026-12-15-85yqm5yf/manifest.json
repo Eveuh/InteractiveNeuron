@@ -1,0 +1,12 @@
+[
+  {
+    "path": "Application/application.c",
+    "existed": true,
+    "new_sha256": "4a506375811bb220fd71ca88343dc49540e384ef01c15c1a92662aea78a02218"
+  },
+  {
+    "path": "Application/menu.c",
+    "existed": true,
+    "new_sha256": "2d848b8a474bdc623013f2e4fdcc422c9097cf17bd7a81acbf7387122c7111eb"
+  }
+]

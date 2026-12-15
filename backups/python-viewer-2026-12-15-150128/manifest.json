@@ -1,0 +1,15 @@
+{
+  "added_files": {
+    "README-viewer.md": "f33f85b81ae7f4641f101645f3e65aa55f976c595e6ad4c43e7e596d8ff72381",
+    "neuron_viewer.py": "b9066b16f911453f2f28bb14268dcabcc3fc8b05908e45c0abd7cf60d084a04f",
+    "requirements-viewer.txt": "e52dd8366f6be3803d72607fa5835bf237afd93fa14853783502272098dbf39a",
+    "run_viewer.command": "4b33fc9016606e5bc63ec58d0b837622b24ffeffad07e9a0e22d9363586f6b6a",
+    "test_uart_protocol.py": "fc086792fd201c4770091f6612342e56aa67d975f82258ea26d7e8dfba9d5b33",
+    "test_viewer.py": "cfd8fb92231642a8721533afd86235fb1f243c5d06c8fadd0a42a8e7329f4953",
+    "uart_protocol.py": "ccdc66c4d10a7ebb748078bc5f0b1ca633f3a4ecd88283697eec61aae6943b61",
+    "viewer_demo.txt": "af6593764a6c1571bc2d2d566ed5d1aad7792b5a5cc7d98eac936a252c421e1f"
+  },
+  "added_environment": ".venv-viewer",
+  "firmware_changed": false,
+  "rollback": "Remove only the listed added files and .venv-viewer to return to the prior project. No existing files were replaced."
+}

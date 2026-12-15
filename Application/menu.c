@@ -142,9 +142,14 @@ static void menu_command(const MenuState *menu) {
   long magnitude = milli < 0 ? -milli : milli;
   snprintf(text, sizeof(text), "%s%ld.%03ld %s", milli < 0 ? "-" : "", magnitude / 1000L, magnitude % 1000L,
            current ? "uA/cm2" : "mV");
-  menu_field("Command:", text);
-  menu_field("Protocol:", current ? "1 ms pulse at 10 ms" : "0.1 ms ramp at 10 ms");
-  if (!current) menu_field("Holding:", "-65 mV");
+  if (menu->running_modes.stimulus == SYNAPTIC) {
+    menu_field("Holding:", text);
+    menu_field("Protocol:", "Constant-voltage touch input");
+  } else {
+    menu_field("Command:", text);
+    menu_field("Protocol:", current ? "1 ms pulse at 10 ms" : "0.1 ms ramp at 10 ms");
+    if (!current) menu_field("Holding:", "-65 mV");
+  }
 }
 
 void menu_print(const MenuState *menu) {
@@ -158,17 +163,34 @@ void menu_print(const MenuState *menu) {
       menu_line("");
       menu_field("Clamp:", clamp_name(menu->running_modes.clamp));
       menu_field("Experiment:", stimulus_name(menu->running_modes.stimulus, menu->running_modes.clamp));
-      if (menu->running_modes.stimulus == ELECTRICAL) menu_command(menu);
+      if (menu->running_modes.stimulus == ELECTRICAL) {
+        menu_command(menu);
+      } else if (menu->running_modes.stimulus == SYNAPTIC) {
+        if (menu->running_modes.clamp == CURRENT_CLAMP) menu_field("Electrode:", "0 uA/cm2");
+        else menu_command(menu);
+        menu_field("Live run:", "5 s real = 50 ms simulated");
+        menu_field("Time scale:", "100x slower");
+        menu_line("Release pads before starting");
+      }
+
       menu_line("");
       menu_border();
       menu_line("ENTER: Change selection");
-      if (menu->running_modes.stimulus != ELECTRICAL) {
+      if (menu->running_modes.stimulus == SYNAPTIC) {
+        if (menu->running_modes.clamp == VOLTAGE_CLAMP && !menu->potentiometer_valid) {
+          menu_line("RIGHT: ADC unavailable");
+        } else {
+          menu_line("RIGHT: Start 5 s touch experiment");
+        }
+        if (menu->running_modes.clamp == CURRENT_CLAMP) menu_line("LEFT: Run 3 automatic tests");
+      } else if (menu->running_modes.stimulus != ELECTRICAL) {
         menu_line("RIGHT: Experiment not available yet");
       } else if (!menu->potentiometer_valid) {
         menu_line("RIGHT: ADC unavailable");
       } else {
-        menu_line("RIGHT: Run 3 synaptic tests");
+        menu_line("RIGHT: Run experiment");
       }
+
       break;
 
     case SELECT_CLAMP:
