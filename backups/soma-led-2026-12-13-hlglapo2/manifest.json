@@ -1,0 +1,22 @@
+[
+  {
+    "path": "Application/application.c",
+    "existed": true,
+    "new_sha256": "386dd6baec92fb49c3c085af8aeba75c15e9cb50ec070bdbcd981465a990d3b0"
+  },
+  {
+    "path": "CMakeLists.txt",
+    "existed": true,
+    "new_sha256": "5826f909ac4533ea3418d6c38fd368234fd2ecd361de32077efd7a5512fa5f40"
+  },
+  {
+    "path": "Application/leds.c",
+    "existed": false,
+    "new_sha256": "0732b18ddda3d34d761beb6a3f35057b9393cedf62c32617cefc403a4fb06478"
+  },
+  {
+    "path": "Application/leds.h",
+    "existed": false,
+    "new_sha256": "6dd16457086543451ead9304154f686e1b778b90c885aad0cbf6748bcc83b0c2"
+  }
+]

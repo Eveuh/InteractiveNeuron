@@ -5,10 +5,12 @@
  */
 
 #include "application.h"
+#include "leds.h"
 #include "main.h"
 #include "menu.h"
 #include "neuron.h"
 #include "potentiometer.h"
+#include "touch.h"
 
 #include "FreeRTOS.h"
 #include "stm32l4xx_hal.h"
@@ -90,6 +92,7 @@ static void print_clamp_trace(void) {
 }
 
 static void run_current_pulse(float amplitude) {
+  leds_soma(false);
   NeuronState neuron;
   neuron_init(&neuron);
   printf("\r\nCurrent clamp: pulse=%ld nA/cm2, start=10000 us, duration=1000 us\r\n",
@@ -100,18 +103,29 @@ static void run_current_pulse(float amplitude) {
   printf("Settled voltage: %ld uV\r\n", (long)lroundf(neuron.V_m * 1000.0f));
   voltage_trace[0] = neuron.V_m;
   float peak = neuron.V_m;
+  uint32_t spike_count = 0U;
   for (int i = 0; i < 5000; i++) {
     float t_ms = (float)i / 100.0f;
     float J_cmd = current_pulse(t_ms, amplitude);
+    float previous_voltage = neuron.V_m;
     neuron_step_current_clamp(&neuron, J_cmd, 6.3f, 0.01f);
+    if (previous_voltage < 0.0f && neuron.V_m >= 0.0f) spike_count++;
     voltage_trace[i + 1] = neuron.V_m;
     if (neuron.V_m > peak) peak = neuron.V_m;
+  }
+  printf("Detected spikes: %lu\r\n", (unsigned long)spike_count);
+  if (spike_count > 0U) {
+    printf("Soma indicator: 100 ms post-run flash\r\n");
+    leds_soma(true);
+    vTaskDelay(pdMS_TO_TICKS(100));
+    leds_soma(false);
   }
   print_voltage_trace(amplitude);
   printf("Peak voltage: %ld uV\r\n", (long)lroundf(peak * 1000.0f));
 }
 
 static void run_voltage_step(float V_step) {
+  leds_soma(false);
   const float V_hold = -65.0f;
   NeuronState neuron;
   neuron_init(&neuron);
@@ -179,19 +193,35 @@ static void run_selected_experiment(MenuState *menu) {
   }
 }
 
+static void print_touch_levels(uint8_t levels) {
+  printf("Touch levels: E1(PA0)=%u E2(PA8)=%u I(PA1)=%u\r\n",
+         (unsigned int)((levels & TOUCH_E1_MASK) != 0U),
+         (unsigned int)((levels & TOUCH_E2_MASK) != 0U),
+         (unsigned int)((levels & TOUCH_I_MASK) != 0U));
+}
+
 void task1_entry(void *args) {
   UNUSED(args);
   tband_freertos_scheduler_started();
+  leds_init();
+  touch_init();
   MenuState menu;
   menu_init(&menu);
   update_potentiometer(&menu);
   menu_print(&menu);
+  uint8_t previous_touch = touch_read_levels();
+  print_touch_levels(previous_touch);
   TickType_t last_potentiometer = xTaskGetTickCount();
   GPIO_PinState previous_enter = HAL_GPIO_ReadPin(BTN_ENTER_GPIO_Port, BTN_ENTER_Pin);
   GPIO_PinState previous_up = HAL_GPIO_ReadPin(BTN_UP_GPIO_Port, BTN_UP_Pin);
   GPIO_PinState previous_down = HAL_GPIO_ReadPin(BTN_DWN_GPIO_Port, BTN_DWN_Pin);
   GPIO_PinState previous_right = HAL_GPIO_ReadPin(BTN_R_GPIO_Port, BTN_R_Pin);
   while (1) {
+    uint8_t current_touch = touch_read_levels();
+    if (current_touch != previous_touch) {
+      print_touch_levels(current_touch);
+      previous_touch = current_touch;
+    }
     TickType_t now = xTaskGetTickCount();
     if ((TickType_t)(now - last_potentiometer) >= pdMS_TO_TICKS(100)) {
       last_potentiometer = now;

@@ -65,6 +65,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 
     # App:
     Application/application.c
+    Application/touch.c
+    Application/leds.c
     Application/potentiometer.c
     Application/neuron.c
     Application/menu.c
