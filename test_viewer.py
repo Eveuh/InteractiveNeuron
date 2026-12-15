@@ -66,6 +66,42 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(len(self.window.parser.runs), 1)
         self.assertEqual(self.window.selected.voltage_mv, [-60, 10])
 
+    def test_live_plots_scroll_and_keep_up_after_buffer_rollover(self):
+        text = ('LIVE BEGIN: current clamp; slowdown=300\n'
+                't_sim_us,t_wall_ms,V_m_uV,J_cmd_nA_cm2,spike_count,press_mask,led_mask\n')
+        text += ''.join(f'{i * 100},{i * 30},-60000,0,0,0,2\n' for i in range(2002))
+        self.window.receive(text.encode())
+        self.window.tick()
+        self.assertTrue(self.window.selected.streaming)
+        self.assertFalse(self.window.play_button.isEnabled())
+        self.assertEqual(len(self.window.selected.rows), 2000)
+        self.assertAlmostEqual(self.window.replay_time, 200.1)
+        self.assertEqual(self.window.drawing.led_mask, 2)
+        self.window.receive(b'200200,60060,-58000,0,1,3,8320\n')
+        self.window.tick()
+        self.assertEqual(self.window.plotted_rows, 2003)
+        self.assertEqual(self.window.drawing.led_mask, 8320)
+        self.assertTrue(self.window.drawing.firing)
+        self.assertAlmostEqual(self.window.replay_time, 200.2)
+        self.window.last_data -= 1
+        self.window.tick()
+        self.assertTrue(self.window.selected.streaming)
+        self.window.receive(b'LIVE END: reason=button; spikes=1\n')
+        self.window.tick()
+        self.assertTrue(self.window.play_button.isEnabled())
+        self.window.toggle_replay()
+        self.assertAlmostEqual(self.window.replay_time, self.window.selected.time_ms[0])
+
+    def test_replay_uses_exported_led_masks(self):
+        self.window.load_text('t_us,V_m_uV,J_cmd_nA_cm2,led_mask\n'
+                              '0,-60000,0,0\n100,20000,1000,8334\n200,-60000,0,560\n', 'LED replay')
+        self.window.seek(5000)
+        self.assertEqual(self.window.drawing.led_mask, 8334)
+        self.assertTrue(self.window.drawing.firing)
+        self.window.seek(10000)
+        self.assertEqual(self.window.drawing.led_mask, 560)
+        self.assertFalse(self.window.drawing.firing)
+
     @unittest.skipUnless(hasattr(os, 'openpty'), 'Needs POSIX pseudo-terminals')
     def test_background_serial_fragmented_recording(self):
         master, slave = os.openpty()
@@ -82,7 +118,7 @@ class ViewerTests(unittest.TestCase):
                 time.sleep(0.01)
             self.assertEqual(errors, [])
             self.assertTrue(opened)
-            payload = b'Current clamp: pulse=10000 nA/cm2\r\nt_us,V_m_uV,J_cmd_nA_cm2\r\n0,-60000,0\r\n100,20000,10000\r\n'
+            payload = b'LIVE BEGIN: current clamp; slowdown=300\r\nt_us,V_m_uV,J_cmd_nA_cm2,spike_count,led_mask\r\n0,-60000,0,0,0\r\n100,20000,10000,1,8320\r\n'
             for i in range(0, len(payload), 7):
                 os.write(master, payload[i:i + 7])
             deadline = time.monotonic() + 3
@@ -93,6 +129,8 @@ class ViewerTests(unittest.TestCase):
                 time.sleep(0.01)
             self.window.tick()
             self.assertEqual(self.window.selected.voltage_mv, [-60, 20])
+            self.assertTrue(self.window.selected.streaming)
+            self.assertEqual(self.window.drawing.led_mask, 8320)
             self.assertEqual(b''.join(self.window.raw_chunks), payload)
             self.assertIn('100,20000,10000', self.window.console.toPlainText())
         finally:

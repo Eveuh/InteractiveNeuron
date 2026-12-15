@@ -1,0 +1,504 @@
+import argparse
+import bisect
+import sys
+import time
+from pathlib import Path
+
+import pyqtgraph as pg
+import serial
+from serial.tools import list_ports
+from PyQt6 import QtCore, QtGui, QtWidgets
+
+from uart_protocol import LineBuffer, UARTParser, read_log
+
+
+COLORS = {'J_cmd': '#efc86b', 'J_Na': '#ff8a80', 'J_K': '#71b7ff', 'J_L': '#adb8ce',
+          'J_C': '#d8b0ff', 'J_clamp': '#f3c464', 'J_E1': '#5fdec1', 'J_E2': '#83baff',
+          'J_I': '#d69cf5', 'J_syn': '#ffffff'}
+
+
+class SerialReader(QtCore.QThread):
+    received = QtCore.pyqtSignal(bytes)
+    connected = QtCore.pyqtSignal()
+    failed = QtCore.pyqtSignal(str)
+
+    def __init__(self, port, baud=115200):
+        super().__init__()
+        self.port, self.baud = port, baud
+
+    def run(self):
+        try:
+            with serial.Serial(self.port, self.baud, timeout=0.1) as connection:
+                self.connected.emit()
+                while not self.isInterruptionRequested():
+                    data = connection.read(max(1, min(connection.in_waiting, 8192)))
+                    if data:
+                        self.received.emit(data)
+        except (serial.SerialException, OSError) as error:
+            self.failed.emit(str(error))
+
+
+class NeuronDrawing(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setMinimumSize(275, 200)
+        self.voltage = None
+        self.active = (False, False, False)
+        self.firing = False
+        self.clamped = False
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.scale(self.width() / 320, self.height() / 220)
+        painter.setPen(QtGui.QPen(QtGui.QColor('#778baa'), 8, QtCore.Qt.PenStyle.SolidLine,
+                                 QtCore.Qt.PenCapStyle.RoundCap))
+        for points in (((123, 100), (86, 60), (55, 55)), ((133, 86), (158, 37), (210, 27)),
+                       ((126, 129), (68, 167), (37, 149)), ((177, 112), (252, 112), (288, 81)),
+                       ((252, 112), (287, 150))):
+            path = QtGui.QPainterPath(QtCore.QPointF(*points[0]))
+            for point in points[1:]:
+                path.lineTo(*point)
+            painter.drawPath(path)
+        painter.setBrush(QtGui.QColor('#f3c464' if self.firing else '#314763'))
+        painter.setPen(QtGui.QPen(QtGui.QColor('#93b4d8'), 2))
+        painter.drawEllipse(QtCore.QPointF(150, 110), 37, 37)
+        painter.setPen(QtGui.QColor('#e5edf9'))
+        painter.setFont(QtGui.QFont('Arial', 10))
+        label = '—' if self.voltage is None else f'{self.voltage:.1f}'
+        painter.drawText(QtCore.QRectF(112, 92, 76, 34), QtCore.Qt.AlignmentFlag.AlignCenter, f'{label}\nmV')
+        for i, (name, color, x, y) in enumerate((('E1', '#5fdec1', 37, 149), ('E2', '#83baff', 210, 27),
+                                                ('I', '#d69cf5', 55, 55))):
+            painter.setBrush(QtGui.QColor(color if self.active[i] else '#233047'))
+            painter.setPen(QtGui.QPen(QtGui.QColor(color), 2))
+            painter.drawEllipse(QtCore.QPointF(x, y), 13, 13)
+            painter.drawText(QtCore.QRectF(x - 18, y + 16, 36, 20), QtCore.Qt.AlignmentFlag.AlignCenter, name)
+        painter.setPen(QtGui.QColor('#b7c5da'))
+        caption = 'Voltage held by clamp' if self.clamped else ('Action potential' if self.firing else 'Single compartment')
+        painter.drawText(QtCore.QRectF(0, 193, 320, 24), QtCore.Qt.AlignmentFlag.AlignCenter, caption)
+
+
+class Viewer(QtWidgets.QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle('Interactive Neuron · UART viewer')
+        self.resize(1360, 900)
+        self.parser = UARTParser()
+        self.framer = LineBuffer()
+        self.worker = None
+        self.selected = None
+        self.raw_chunks = []
+        self.raw_size = 0
+        self.dirty = False
+        self.last_data = 0
+        self.replaying = False
+        self.replay_time = 0.0
+        self.last_tick = time.monotonic()
+        self.plotted_rows = -1
+        self.build_ui()
+        self.refresh_ports()
+        self.timer = QtCore.QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(40)
+
+    def build_ui(self):
+        central = QtWidgets.QWidget()
+        self.setCentralWidget(central)
+        layout = QtWidgets.QVBoxLayout(central)
+        top = QtWidgets.QHBoxLayout()
+        self.ports = QtWidgets.QComboBox()
+        self.ports.setMinimumWidth(260)
+        top.addWidget(QtWidgets.QLabel('UART · 115200 baud'))
+        top.addWidget(self.ports)
+        self.button(top, 'Refresh', self.refresh_ports)
+        self.connect_button = self.button(top, 'Connect', self.toggle_connection)
+        top.addStretch()
+        self.button(top, 'Open log / CSV', self.open_log)
+        self.button(top, 'Demo', self.load_demo)
+        self.button(top, 'Save CSV', self.save_csv)
+        self.button(top, 'Save UART log', self.save_log)
+        layout.addLayout(top)
+        self.status = QtWidgets.QLabel('Disconnected · connect the NUCLEO or open a saved log')
+        self.status.setStyleSheet('color: #80d8c4; padding: 8px; background: #182537; border-radius: 5px;')
+        layout.addWidget(self.status)
+        split = QtWidgets.QSplitter()
+        layout.addWidget(split, 1)
+        side = QtWidgets.QWidget()
+        side.setMinimumWidth(290)
+        side.setMaximumWidth(390)
+        left = QtWidgets.QVBoxLayout(side)
+        self.source = QtWidgets.QLabel('No trace selected')
+        self.source.setWordWrap(True)
+        self.source.setStyleSheet('font-size: 16px; font-weight: bold;')
+        left.addWidget(self.source)
+        self.summary = QtWidgets.QLabel('')
+        self.summary.setWordWrap(True)
+        left.addWidget(self.summary)
+        self.drawing = NeuronDrawing()
+        left.addWidget(self.drawing)
+        note = QtWidgets.QLabel('E1 / E2 / I highlight recorded touch events.\nThe soma flashes at plotted spikes in current clamp.')
+        note.setWordWrap(True)
+        left.addWidget(note)
+        replay = QtWidgets.QHBoxLayout()
+        self.play_button = self.button(replay, 'Replay', self.toggle_replay)
+        replay.addWidget(QtWidgets.QLabel('Slowdown'))
+        self.slowdown = QtWidgets.QComboBox()
+        for value in (1, 10, 50, 100, 200):
+            self.slowdown.addItem(f'{value}×', value)
+        self.slowdown.setCurrentIndex(3)
+        replay.addWidget(self.slowdown)
+        left.addLayout(replay)
+        self.slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
+        self.slider.setRange(0, 10000)
+        self.slider.sliderMoved.connect(self.seek)
+        left.addWidget(self.slider)
+        self.time_label = QtWidgets.QLabel('Simulation time: —')
+        left.addWidget(self.time_label)
+        left.addWidget(QtWidgets.QLabel('Recordings'))
+        self.history = QtWidgets.QListWidget()
+        self.history.setMaximumHeight(160)
+        self.history.currentRowChanged.connect(self.select_run)
+        left.addWidget(self.history)
+        self.follow = QtWidgets.QCheckBox('Select newest recording')
+        self.follow.setChecked(True)
+        left.addWidget(self.follow)
+        self.details = QtWidgets.QPlainTextEdit()
+        self.details.setReadOnly(True)
+        self.details.setMaximumHeight(175)
+        self.details.setPlaceholderText('The STM32’s experiment settings and measurements appear here.')
+        left.addWidget(self.details)
+        controls = QtWidgets.QLabel('On the board\nENTER: choose / confirm\nUP / DOWN: browse\nRIGHT: run confirmed experiment\nLEFT: automatic synaptic tests (current clamp)\n\nClose other serial terminals before connecting.\nOnly recorded results are plotted; no model runs on this computer.')
+        controls.setWordWrap(True)
+        left.addWidget(controls)
+        left.addStretch()
+        split.addWidget(side)
+        self.tabs = QtWidgets.QTabWidget()
+        split.addWidget(self.tabs)
+        plots = QtWidgets.QWidget()
+        plot_layout = QtWidgets.QVBoxLayout(plots)
+        options = QtWidgets.QHBoxLayout()
+        options.addWidget(QtWidgets.QLabel('Current traces'))
+        self.current_filter = QtWidgets.QComboBox()
+        self.current_filter.addItems(['All', 'Electrode / clamp', 'Ionic', 'Synaptic'])
+        self.current_filter.currentTextChanged.connect(self.redraw)
+        options.addWidget(self.current_filter)
+        options.addStretch()
+        plot_layout.addLayout(options)
+        self.voltage_plot = self.make_plot('Membrane voltage', 'Voltage', 'mV')
+        self.current_plot = self.make_plot('Currents', 'Current density', 'µA/cm²')
+        self.current_plot.addLegend(offset=(12, 10))
+        self.event_plot = self.make_plot('Recorded touch events', 'Input', '')
+        self.event_plot.getAxis('left').setTicks([[(1, 'E1'), (2, 'E2'), (3, 'I')]])
+        self.event_plot.setYRange(0.5, 3.5)
+        self.event_plot.setMaximumHeight(155)
+        self.current_plot.setXLink(self.voltage_plot)
+        self.event_plot.setXLink(self.voltage_plot)
+        self.cursors = []
+        for plot in (self.voltage_plot, self.current_plot, self.event_plot):
+            plot_layout.addWidget(plot, 1)
+            cursor = pg.InfiniteLine(pos=0, pen=pg.mkPen('#e9edf7', width=1, style=QtCore.Qt.PenStyle.DashLine))
+            plot.addItem(cursor)
+            self.cursors.append(cursor)
+        axis_note = QtWidgets.QLabel('Time axis: simulated milliseconds. Electrode and synaptic currents: positive inward. Ionic currents: positive outward.')
+        axis_note.setWordWrap(True)
+        plot_layout.addWidget(axis_note)
+        self.tabs.addTab(plots, 'Experiment plots')
+        self.console = QtWidgets.QPlainTextEdit()
+        self.console.setReadOnly(True)
+        self.console.setMaximumBlockCount(6000)
+        self.console.setLineWrapMode(QtWidgets.QPlainTextEdit.LineWrapMode.NoWrap)
+        self.console.setFont(QtGui.QFont('Menlo', 11))
+        self.tabs.addTab(self.console, 'UART console')
+        split.setSizes([320, 1040])
+
+    @staticmethod
+    def button(layout, text, callback):
+        button = QtWidgets.QPushButton(text)
+        button.clicked.connect(callback)
+        layout.addWidget(button)
+        return button
+
+    @staticmethod
+    def make_plot(title, label, units):
+        plot = pg.PlotWidget(title=title)
+        plot.setLabel('left', label, units=units)
+        plot.setLabel('bottom', 'Simulation time', units='ms')
+        plot.showGrid(x=True, y=True, alpha=0.15)
+        plot.getAxis('left').enableAutoSIPrefix(False)
+        plot.getAxis('bottom').enableAutoSIPrefix(False)
+        return plot
+
+    def refresh_ports(self):
+        previous = self.ports.currentData()
+        self.ports.clear()
+        available = sorted(list_ports.comports(), key=lambda p: ('usbmodem' not in p.device, p.device))
+        for port in available:
+            self.ports.addItem(f'{port.device} · {port.description}', port.device)
+        index = self.ports.findData(previous)
+        if index >= 0:
+            self.ports.setCurrentIndex(index)
+
+    def toggle_connection(self):
+        if self.worker is not None:
+            self.disconnect()
+            return
+        port = self.ports.currentData()
+        if not port:
+            self.status.setText('No serial port found. Plug in the NUCLEO and refresh.')
+            return
+        self.parser.finish()
+        self.framer = LineBuffer()
+        self.worker = SerialReader(port)
+        self.worker.received.connect(self.receive)
+        self.worker.connected.connect(lambda: self.status.setText('Connected · use the board buttons to choose and run an experiment'))
+        self.worker.failed.connect(self.serial_error)
+        self.worker.finished.connect(self.serial_finished)
+        self.connect_button.setText('Disconnect')
+        self.ports.setEnabled(False)
+        self.status.setText(f'Opening {port}…')
+        self.worker.start()
+
+    def disconnect(self):
+        if self.worker is not None:
+            self.worker.requestInterruption()
+            self.worker.wait(1500)
+        self.parser.finish()
+        self.status.setText('Disconnected · recorded traces remain available')
+
+    def serial_error(self, message):
+        self.status.setText(f'UART error: {message}')
+
+    def serial_finished(self):
+        worker = self.sender()
+        if self.worker is worker:
+            self.worker = None
+            self.connect_button.setText('Connect')
+            self.ports.setEnabled(True)
+        worker.deleteLater()
+
+    def receive(self, data):
+        if self.raw_size + len(data) > 32 * 1024 * 1024:
+            self.disconnect()
+            self.status.setText('UART log reached 32 MiB. Save it and restart the viewer to continue.')
+            return
+        self.raw_chunks.append(data)
+        self.raw_size += len(data)
+        try:
+            lines = self.framer.feed(data)
+        except ValueError as error:
+            self.status.setText(str(error))
+            return
+        if lines:
+            self.console.appendPlainText('\n'.join(lines))
+        for line in lines:
+            self.parser.consume(line)
+        self.last_data = time.monotonic()
+        self.dirty = True
+        self.status.setText(self.parser.status)
+
+    def sync_history(self):
+        old = self.selected
+        self.history.blockSignals(True)
+        self.history.clear()
+        for i, run in enumerate(self.parser.runs):
+            self.history.addItem(f'{i + 1}. {run.title.split(":")[0]} · {len(run.rows)} samples')
+        if self.follow.isChecked() and self.parser.runs:
+            index = len(self.parser.runs) - 1
+        else:
+            index = next((i for i, run in enumerate(self.parser.runs) if run is old), -1)
+        self.history.setCurrentRow(index)
+        self.history.blockSignals(False)
+        if index >= 0:
+            self.select_run(index)
+
+    def select_run(self, index):
+        if not 0 <= index < len(self.parser.runs):
+            return
+        run = self.parser.runs[index]
+        changed = run is not self.selected
+        if changed:
+            self.replaying = False
+            self.play_button.setText('Replay')
+            self.replay_time = 0
+            self.plotted_rows = -1
+        self.selected = run
+        self.source.setText(('Voltage clamp' if run.voltage_clamp else 'Current clamp') +
+                            (' · synaptic inputs' if 'press_mask' in run.columns else ' · electrode protocol'))
+        crossings = 'Voltage held; no firing inference' if run.voltage_clamp else f'{len(run.spike_times)} plotted upward zero crossings'
+        self.summary.setText(f'{len(run.rows)} samples · {run.time_ms[-1] if run.rows else 0:g} simulated ms\n{crossings}')
+        self.details.setPlainText('\n'.join(run.messages))
+        if changed or len(run.rows) != self.plotted_rows:
+            self.redraw()
+
+    def redraw(self):
+        run = self.selected
+        if run is None or not run.rows:
+            return
+        self.plotted_rows = len(run.rows)
+        for plot in (self.voltage_plot, self.current_plot, self.event_plot):
+            plot.clear()
+        times, volts = run.time_ms, run.voltage_mv
+        self.voltage_plot.plot(times, volts, pen=pg.mkPen('#80d8c4', width=2))
+        spikes = run.spike_times
+        if spikes:
+            self.voltage_plot.plot(spikes, [0] * len(spikes), pen=None, symbol='t', symbolBrush='#f3c464', symbolSize=10)
+        group = self.current_filter.currentText()
+        for column in run.columns:
+            if not column.endswith('_nA_cm2'):
+                continue
+            key = column.removesuffix('_nA_cm2')
+            if group == 'Electrode / clamp' and key not in ('J_cmd', 'J_clamp', 'J_C'):
+                continue
+            if group == 'Ionic' and key not in ('J_Na', 'J_K', 'J_L'):
+                continue
+            if group == 'Synaptic' and key not in ('J_E1', 'J_E2', 'J_I', 'J_syn'):
+                continue
+            self.current_plot.plot(times, [x / 1000 for x in run.values(column)], name=key,
+                                   pen=pg.mkPen(COLORS.get(key, '#ffffff'), width=1.5))
+        for bit, y, key in ((1, 1, 'J_E1'), (2, 2, 'J_E2'), (4, 3, 'J_I')):
+            events = run.events(bit)
+            self.event_plot.plot(events, [y] * len(events), pen=None, symbol='o', symbolSize=10,
+                                 symbolBrush=COLORS[key], symbolPen=None)
+        for plot, cursor in zip((self.voltage_plot, self.current_plot, self.event_plot), self.cursors):
+            plot.addItem(cursor)
+        self.voltage_plot.setXRange(times[0], max(times[-1], times[0] + 0.1), padding=0.02)
+        self.event_plot.setYRange(0.5, 3.5)
+        self.show_cursor()
+
+    def show_cursor(self):
+        run = self.selected
+        if run is None or not run.rows:
+            return
+        times = run.time_ms
+        t = min(self.replay_time, times[-1])
+        index = max(0, bisect.bisect_right(times, t) - 1)
+        self.drawing.voltage = run.voltage_mv[index]
+        self.drawing.clamped = run.voltage_clamp
+        window = max(0.1, 100 / self.slowdown.currentData())
+        self.drawing.active = tuple(any(0 <= t - event < window for event in run.events(bit)) for bit in (1, 2, 4))
+        self.drawing.firing = any(0 <= t - spike < window for spike in run.spike_times)
+        self.drawing.update()
+        for cursor in self.cursors:
+            cursor.setValue(t)
+        self.slider.setValue(round(10000 * t / max(times[-1], 0.001)))
+        wall = ''
+        if 't_wall_ms' in run.columns:
+            wall = f' · recorded real time {run.values("t_wall_ms")[index] / 1000:.2f} s'
+        self.time_label.setText(f'Simulation time: {t:.2f} ms{wall}')
+        self.time_label.setWordWrap(True)
+
+    def toggle_replay(self):
+        if self.selected is None or not self.selected.rows:
+            return
+        self.replaying = not self.replaying
+        if self.replaying and self.replay_time >= self.selected.time_ms[-1]:
+            self.replay_time = 0
+        self.last_tick = time.monotonic()
+        self.play_button.setText('Pause' if self.replaying else 'Replay')
+
+    def seek(self, value):
+        if self.selected is not None and self.selected.rows:
+            self.replay_time = value / 10000 * self.selected.time_ms[-1]
+            self.show_cursor()
+
+    def tick(self):
+        now = time.monotonic()
+        if self.parser.active is not None and not self.parser.active.complete and now - self.last_data > 0.6:
+            self.parser.active.complete = True
+            self.status.setText('Trace received · ready to replay or run another experiment')
+            self.dirty = True
+        if self.dirty:
+            self.sync_history()
+            self.dirty = False
+        if self.replaying and self.selected is not None and self.selected.rows:
+            self.replay_time += (now - self.last_tick) * 1000 / self.slowdown.currentData()
+            if self.replay_time >= self.selected.time_ms[-1]:
+                self.replay_time = self.selected.time_ms[-1]
+                self.replaying = False
+                self.play_button.setText('Replay')
+            self.show_cursor()
+        self.last_tick = now
+
+    def load_text(self, text, source):
+        if self.worker is not None:
+            self.status.setText('Disconnect UART before opening a saved recording.')
+            return
+        self.parser = read_log(text)
+        self.framer = LineBuffer()
+        self.raw_chunks = [text.encode('utf-8')]
+        self.raw_size = len(self.raw_chunks[0])
+        self.console.setPlainText(text)
+        self.selected = None
+        self.sync_history()
+        self.status.setText(f'{source} · {len(self.parser.runs)} recordings · {self.parser.warnings} rejected rows')
+
+    def open_log(self):
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, 'Open UART log or CSV', '', 'Recordings (*.txt *.log *.csv);;All files (*)')
+        if path:
+            try:
+                self.load_text(Path(path).read_text(encoding='utf-8', errors='replace'), Path(path).name)
+            except OSError as error:
+                self.status.setText(str(error))
+
+    def load_demo(self):
+        try:
+            self.load_text(Path(__file__).with_name('viewer_demo.txt').read_text(), 'OFFLINE DEMO · computer-generated firmware test, not a board measurement')
+        except OSError as error:
+            self.status.setText(str(error))
+
+    def save_csv(self):
+        if self.selected is None or not self.selected.rows:
+            self.status.setText('Select a recorded trace before saving CSV.')
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, 'Save selected trace', 'neuron-trace.csv', 'CSV (*.csv)')
+        if path:
+            self.write_file(path, self.selected.to_csv().encode())
+
+    def save_log(self):
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, 'Save complete UART log', 'neuron-uart.log', 'UART log (*.log)')
+        if path:
+            self.write_file(path, b''.join(self.raw_chunks))
+
+    def write_file(self, path, data):
+        try:
+            Path(path).write_bytes(data)
+            self.status.setText(f'Saved {Path(path).name}')
+        except OSError as error:
+            self.status.setText(str(error))
+
+    def closeEvent(self, event):
+        self.timer.stop()
+        if self.worker is not None:
+            self.worker.requestInterruption()
+            if not self.worker.wait(1500):
+                event.ignore()
+                return
+        event.accept()
+
+
+def main():
+    arguments = argparse.ArgumentParser(description='Interactive Neuron UART viewer')
+    arguments.add_argument('--demo', action='store_true')
+    arguments.add_argument('--log', type=Path)
+    args = arguments.parse_args()
+    app = QtWidgets.QApplication(sys.argv[:1])
+    app.setStyle('Fusion')
+    palette = QtGui.QPalette()
+    for role, color in ((QtGui.QPalette.ColorRole.Window, '#111b2a'), (QtGui.QPalette.ColorRole.WindowText, '#e1e8f5'),
+                        (QtGui.QPalette.ColorRole.Base, '#0b1422'), (QtGui.QPalette.ColorRole.Text, '#e1e8f5'),
+                        (QtGui.QPalette.ColorRole.Button, '#24334b'), (QtGui.QPalette.ColorRole.ButtonText, '#e1e8f5'),
+                        (QtGui.QPalette.ColorRole.Highlight, '#326681')):
+        palette.setColor(role, QtGui.QColor(color))
+    app.setPalette(palette)
+    pg.setConfigOptions(background='#0b1422', foreground='#c3cede', antialias=True)
+    window = Viewer()
+    if args.demo:
+        window.load_demo()
+    elif args.log:
+        window.load_text(args.log.read_text(encoding='utf-8', errors='replace'), args.log.name)
+    window.show()
+    sys.exit(app.exec())
+
+
+if __name__ == '__main__':
+    main()

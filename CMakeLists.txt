@@ -72,6 +72,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Application/menu.c
     Application/buttons.c
     Application/synapse.c
+    Application/live_stream.c
 
     # Add user sources here
 )

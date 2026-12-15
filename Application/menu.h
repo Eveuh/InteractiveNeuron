@@ -17,7 +17,8 @@ typedef enum {
 typedef enum {
   ELECTRICAL,
   SYNAPTIC,
-  MECHANICAL
+  MECHANICAL,
+  SYNAPTIC_LIVE
 } Stimulus;
 
 typedef enum {

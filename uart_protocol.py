@@ -28,6 +28,16 @@ class TraceRun:
     messages: list = field(default_factory=list)
     rows: list = field(default_factory=list)
     complete: bool = False
+    live: bool = False
+    discarded_rows: int = 0
+
+    @property
+    def streaming(self):
+        return self.live and not self.complete
+
+    @property
+    def total_rows(self):
+        return len(self.rows) + self.discarded_rows
 
     @property
     def voltage_clamp(self):
@@ -50,6 +60,9 @@ class TraceRun:
         if self.voltage_clamp:
             return []
         times, volts = self.time_ms, self.voltage_mv
+        if 'spike_count' in self.columns:
+            counts = self.values('spike_count')
+            return [times[i] for i in range(1, len(counts)) if counts[i] > counts[i - 1]]
         return [times[i] for i in range(1, len(volts)) if volts[i - 1] < 0 <= volts[i]]
 
     def events(self, bit):
@@ -74,6 +87,7 @@ class UARTParser:
         self.status = 'Waiting for a recording'
         self.warnings = 0
         self.new_context = False
+        self.pending_live = False
 
     def finish(self):
         if self.active is not None:
@@ -91,11 +105,12 @@ class UARTParser:
             title = self.title
             if title == 'Imported trace':
                 title = 'Voltage clamp' if 'J_clamp_nA_cm2' in parts else 'Current clamp'
-            self.active = TraceRun(parts, title, list(self.context))
+            self.active = TraceRun(parts, title, list(self.context), live=self.pending_live or 'spike_count' in parts)
             self.runs.append(self.active)
             self.runs = self.runs[-24:]
             self.new_context = False
-            self.status = 'Receiving recorded trace'
+            self.status = 'LIVE · 300× slowdown · RIGHT stops the run' if self.active.live else 'Receiving recorded trace'
+            self.pending_live = False
             return
         if not line:
             return
@@ -110,14 +125,41 @@ class UARTParser:
                     mask = row[self.active.columns.index('press_mask')]
                     if mask != int(mask) or not 0 <= mask <= 7:
                         raise ValueError()
+                if 'led_mask' in self.active.columns:
+                    mask = row[self.active.columns.index('led_mask')]
+                    if mask != int(mask) or not 0 <= mask <= 65535 or int(mask) & 0xC101:
+                        raise ValueError()
+                if 'spike_count' in self.active.columns:
+                    count = row[self.active.columns.index('spike_count')]
+                    if count != int(count) or count < 0:
+                        raise ValueError()
+                    if self.active.rows and count < self.active.rows[-1][self.active.columns.index('spike_count')]:
+                        raise ValueError()
                 self.active.rows.append(row)
                 self.active.complete = False
+                if self.active.live and len(self.active.rows) > 2000:
+                    del self.active.rows[0]
+                    self.active.discarded_rows += 1
             except ValueError:
                 self.warnings += 1
             return
         self.finish()
+        if line.startswith('LIVE BEGIN:'):
+            self.context = [line]
+            self.title = line.removeprefix('LIVE BEGIN:').strip()
+            self.new_context = True
+            self.pending_live = True
+            self.status = 'Preparing continuous experiment at 300× slowdown'
+            return
+        if line.startswith('LIVE END:'):
+            if self.runs:
+                self.runs[-1].messages.append(line)
+            self.pending_live = False
+            self.status = 'Live session stopped · replay and CSV export available'
+            return
         starts_run = line.startswith(('Current clamp:', 'Voltage clamp:', 'Preparing interactive'))
         if starts_run:
+            self.pending_live = False
             self.context = [line]
             self.title = line.replace('Preparing interactive ', '').rstrip('.')
             self.new_context = True
@@ -127,7 +169,7 @@ class UARTParser:
             self.status = 'Recording on STM32 — waiting for the completed trace'
         elif line.startswith(('Recording complete:', 'Touch events:', 'Detected spikes:', 'Peak voltage:',
                               'Settled voltage:', 'Target:', 'Holding voltage:', 'Electrode current:',
-                              'Voltage held:', 'Soma indicator:')):
+                              'Voltage held:', 'Soma indicator:', 'Live controls:')):
             self.context.append(line)
             if not self.new_context and self.runs:
                 self.runs[-1].messages.append(line)

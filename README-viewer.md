@@ -1,6 +1,6 @@
 # Interactive Neuron desktop viewer
 
-The STM32 runs the neuron model, reads the sensors and transmits experiment results over UART. This Python application receives the same UART output, plots the recorded data and provides a slow replay. It does not simulate a second neuron on the computer.
+The STM32 runs the neuron model, reads the sensors and transmits experiment results over UART. This Python application receives UART output, plots recorded or continuously streamed data, and provides a slow replay with the board’s exported LED states. See [README-live.md](README-live.md) for continuous interaction at 300× slowdown. It does not simulate a second neuron on the computer.
 
 ## Start
 
@@ -28,10 +28,10 @@ python3 -m venv .venv-viewer
 1. Close your other serial terminal. Select the NUCLEO USB serial port (usually `/dev/cu.usbmodem…` on this Mac), then click **Connect**. UART is 115200 baud, 8 data bits, no parity, 1 stop bit.
 2. Use the physical ENTER / UP / DOWN buttons to choose and confirm an experiment. Adjust the potentiometer, then use RIGHT to run it. LEFT starts the automatic synaptic comparison tests in current-clamp synaptic mode.
 3. For interactive synaptic experiments, wait for the board’s READY message, then touch E1, E2 or I during the recording. Open the **UART console** tab to see the full menu and messages.
-4. The current firmware sends buffered results after the experiment ends. A five-second recording therefore produces its plots afterward. Data reception runs in a separate thread so the interface remains responsive.
+4. The original fixed-duration experiments send buffered results after they end. The new **Continuous synaptic inputs** mode streams while it runs; RIGHT stops it. A five-second recording therefore produces its plots afterward. Data reception runs in a separate thread so the interface remains responsive.
 5. Select a recording, click **Replay**, or drag the slider. The default 100× slowdown replays 50 simulated milliseconds over five seconds. The graph axis always remains simulation time in milliseconds. For synaptic recordings, the cursor also reports the board’s measured elapsed real time.
 
-The application does not send commands to the board; its current firmware has no UART command receiver. Button selection remains on the NUCLEO. No firmware modifications or flashing are required to use this viewer with the current program.
+The application does not send commands to the board; its current firmware has no UART command receiver. Button selection remains on the NUCLEO. Upload the updated firmware to use continuous mode and LED-mask replay. Older firmware traces still open, with unavailable LED states labelled.
 
 ## Displays and interpretation
 
@@ -41,13 +41,13 @@ The application does not send commands to the board; its current firmware has no
 - Synaptic current clamp: voltage, E1/E2/I and total synaptic currents, touch events.
 - Synaptic voltage clamp: the same synaptic data plus compensating clamp current. A positive holding voltage is not treated as a spike.
 - Choose a current group to inspect small synaptic currents separately from large ionic currents. Unavailable current series are not reconstructed.
-- E1/E2/I circles highlight the recorded new-touch events during replay; they do not directly display receptor conductance. The soma flashes briefly at upward zero crossings of the exported voltage in current clamp. These markers are derived from the sampled trace; the STM32’s spike count in the settings panel is authoritative because the board computes at a finer time step.
+- E1/E2/I circles highlight new-touch events; they do not directly display receptor conductance. All twelve labelled LED indicators follow `led_mask` when present. For older traces without LED states, a soma highlight uses upward zero crossings of the exported voltage in current clamp. These markers are derived from the sampled trace; the STM32’s spike count in the settings panel is authoritative because the board computes at a finer time step.
 - The drawing represents the one membrane voltage of the single-compartment model. It does not represent propagation along dendrites or the axon.
 - The current UART output does not include m, h or n, so those gates are not plotted.
 
 **Demo** loads three computer-generated traces from the existing firmware test harness: E1+E2 excitation, E1+E2 with inhibition, and synaptic voltage clamp at −65 mV. These are offline examples, not physical sensor measurements.
 
-**Save CSV** exports the selected trace. **Save UART log** preserves all bytes received since this viewer was opened or a log was loaded. **Open log / CSV** loads saved results while disconnected. CSV alone contains the trace, whereas a UART log also contains experiment settings. The viewer retains the latest 24 runs, shows the latest 6000 console lines and limits the raw log to 32 MiB per session.
+**Save CSV** exports the selected trace. **Save UART log** preserves all bytes received since this viewer was opened or a log was loaded. **Open log / CSV** loads saved results while disconnected. CSV alone contains the trace, whereas a UART log also contains experiment settings. The viewer retains the latest 24 runs, at most 2000 rows per live run, the latest 6000 console lines, and at most 32 MiB of raw UART data per session. The complete raw log can be saved separately from the retained live CSV window.
 
 ## Files and checks
 

@@ -1,0 +1,11 @@
+{
+  "original_sha256": {
+    "Application/application.c": "7fee5c561287ea1abc2969c3ca4b6352478aadf2f1b18a78b2f7c50079c6e5ea",
+    "Application/leds.c": "0732b18ddda3d34d761beb6a3f35057b9393cedf62c32617cefc403a4fb06478",
+    "Application/leds.h": "6dd16457086543451ead9304154f686e1b778b90c885aad0cbf6748bcc83b0c2"
+  },
+  "added_files": [
+    "README-leds.md"
+  ],
+  "rollback": "Restore the three Application files from this backup, remove the added README-leds.md if desired, then rebuild."
+}

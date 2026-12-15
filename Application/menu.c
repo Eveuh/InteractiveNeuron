@@ -56,11 +56,13 @@ void menu_up(MenuState *menu) {
       break;
     case SELECT_STIMULUS:
       if (menu->highlighted_modes.stimulus == ELECTRICAL) {
-        menu->highlighted_modes.stimulus = MECHANICAL;
+        menu->highlighted_modes.stimulus = SYNAPTIC_LIVE;
       } else if (menu->highlighted_modes.stimulus == SYNAPTIC) {
         menu->highlighted_modes.stimulus = ELECTRICAL;
       } else if (menu->highlighted_modes.stimulus == MECHANICAL) {
         menu->highlighted_modes.stimulus = SYNAPTIC;
+      } else if (menu->highlighted_modes.stimulus == SYNAPTIC_LIVE) {
+        menu->highlighted_modes.stimulus = MECHANICAL;
       }
       break;
     case CONFIRM_SELECTION:
@@ -85,6 +87,8 @@ void menu_down(MenuState *menu) {
       } else if (menu->highlighted_modes.stimulus == SYNAPTIC) {
         menu->highlighted_modes.stimulus = MECHANICAL;
       } else if (menu->highlighted_modes.stimulus == MECHANICAL) {
+        menu->highlighted_modes.stimulus = SYNAPTIC_LIVE;
+      } else if (menu->highlighted_modes.stimulus == SYNAPTIC_LIVE) {
         menu->highlighted_modes.stimulus = ELECTRICAL;
       }
       break;
@@ -115,6 +119,9 @@ static const char *stimulus_name(Stimulus stimulus, Clamp clamp) {
     case MECHANICAL:
       return "Mechanical stimulation";
 
+    case SYNAPTIC_LIVE:
+      return "Continuous synaptic inputs";
+
     default:
       return "Unknown stimulus";
   }
@@ -142,7 +149,7 @@ static void menu_command(const MenuState *menu) {
   long magnitude = milli < 0 ? -milli : milli;
   snprintf(text, sizeof(text), "%s%ld.%03ld %s", milli < 0 ? "-" : "", magnitude / 1000L, magnitude % 1000L,
            current ? "uA/cm2" : "mV");
-  if (menu->running_modes.stimulus == SYNAPTIC) {
+  if (menu->running_modes.stimulus == SYNAPTIC || menu->running_modes.stimulus == SYNAPTIC_LIVE) {
     menu_field("Holding:", text);
     menu_field("Protocol:", "Constant-voltage touch input");
   } else {
@@ -165,24 +172,40 @@ void menu_print(const MenuState *menu) {
       menu_field("Experiment:", stimulus_name(menu->running_modes.stimulus, menu->running_modes.clamp));
       if (menu->running_modes.stimulus == ELECTRICAL) {
         menu_command(menu);
-      } else if (menu->running_modes.stimulus == SYNAPTIC) {
+      } else if (menu->running_modes.stimulus == SYNAPTIC || menu->running_modes.stimulus == SYNAPTIC_LIVE) {
         if (menu->running_modes.clamp == CURRENT_CLAMP) menu_field("Electrode:", "0 uA/cm2");
         else menu_command(menu);
-        menu_field("Live run:", "5 s real = 50 ms simulated");
-        menu_field("Time scale:", "100x slower");
+        if (menu->running_modes.stimulus == SYNAPTIC_LIVE) {
+          menu_field("Live run:", "Until RIGHT is pressed again");
+          menu_field("Time scale:", "300x slower; live UART plots");
+        } else {
+          menu_field("Live run:", "5 s real = 50 ms simulated");
+          menu_field("Time scale:", "100x slower");
+        }
         menu_line("Release pads before starting");
       }
 
       menu_line("");
       menu_border();
+      if (menu->running_modes.stimulus == ELECTRICAL) {
+        menu_line(menu->running_modes.clamp == CURRENT_CLAMP
+                      ? "POTI: Choose the current-pulse amplitude"
+                      : "POTI: Choose the step voltage");
+      } else if (menu->running_modes.clamp == VOLTAGE_CLAMP &&
+                 (menu->running_modes.stimulus == SYNAPTIC || menu->running_modes.stimulus == SYNAPTIC_LIVE)) {
+        menu_line("POTI: Choose the voltage to hold");
+      }
       menu_line("ENTER: Change selection");
-      if (menu->running_modes.stimulus == SYNAPTIC) {
+      if (menu->running_modes.stimulus == SYNAPTIC || menu->running_modes.stimulus == SYNAPTIC_LIVE) {
         if (menu->running_modes.clamp == VOLTAGE_CLAMP && !menu->potentiometer_valid) {
           menu_line("RIGHT: ADC unavailable");
         } else {
-          menu_line("RIGHT: Start 5 s touch experiment");
+          menu_line(menu->running_modes.stimulus == SYNAPTIC_LIVE
+                      ? "RIGHT: Start / stop continuous run"
+                      : "RIGHT: Start 5 s touch experiment");
         }
-        if (menu->running_modes.clamp == CURRENT_CLAMP) menu_line("LEFT: Run 3 automatic tests");
+        if (menu->running_modes.clamp == CURRENT_CLAMP && menu->running_modes.stimulus == SYNAPTIC)
+          menu_line("LEFT: Run 3 automatic tests");
       } else if (menu->running_modes.stimulus != ELECTRICAL) {
         menu_line("RIGHT: Experiment not available yet");
       } else if (!menu->potentiometer_valid) {
@@ -215,6 +238,8 @@ void menu_print(const MenuState *menu) {
                   stimulus_name(SYNAPTIC, menu->selected_modes.clamp));
       menu_option(menu->highlighted_modes.stimulus == MECHANICAL ? '>' : ' ',
                   stimulus_name(MECHANICAL, menu->selected_modes.clamp));
+      menu_option(menu->highlighted_modes.stimulus == SYNAPTIC_LIVE ? '>' : ' ',
+                  stimulus_name(SYNAPTIC_LIVE, menu->selected_modes.clamp));
       menu_line("");
       menu_border();
       menu_line("UP/DOWN: Browse    ENTER: Select");

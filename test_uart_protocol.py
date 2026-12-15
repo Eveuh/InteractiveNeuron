@@ -78,6 +78,36 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(parser.runs, [])
         self.assertEqual(parser.warnings, 1)
 
+    def test_continuous_stream_retention_and_end(self):
+        parser = UARTParser()
+        parser.consume('LIVE BEGIN: current clamp; slowdown=300')
+        parser.consume('t_sim_us,t_wall_ms,V_m_uV,J_cmd_nA_cm2,spike_count,press_mask,led_mask')
+        for i in range(2005):
+            parser.consume(f'{i * 100},{i * 30},-60000,0,{int(i >= 100)},0,2')
+        run = parser.runs[0]
+        self.assertTrue(run.streaming)
+        self.assertEqual((len(run.rows), run.discarded_rows, run.total_rows), (2000, 5, 2005))
+        self.assertEqual(run.time_ms[0], 0.5)
+        self.assertEqual(run.spike_times, [10.0])
+        parser.consume('LIVE END: reason=button; spikes=1')
+        self.assertFalse(run.streaming)
+        self.assertIn('stopped', parser.status)
+        restored = read_log(run.to_csv()).runs[0]
+        self.assertEqual(restored.rows, run.rows)
+        self.assertEqual(restored.values('led_mask'), [2] * 2000)
+
+    def test_exact_led_masks_and_spike_counter(self):
+        parser = read_log('LIVE BEGIN: current clamp; slowdown=300\n'
+                          't_sim_us,V_m_uV,spike_count,led_mask\n'
+                          '0,-60000,0,0\n100,-60000,1,8320\n200,-60000,1,512\n')
+        run = parser.runs[0]
+        self.assertEqual(run.spike_times, [0.1])
+        self.assertEqual(run.values('led_mask'), [0, 8320, 512])
+        for invalid in (1, 256, 16384, 65536, -1, 2.5):
+            broken = read_log(f't_us,V_m_uV,led_mask\n0,-60000,{invalid}\n')
+            self.assertEqual(broken.warnings, 1)
+            self.assertEqual(broken.runs[0].rows, [])
+
 
 if __name__ == '__main__':
     unittest.main()

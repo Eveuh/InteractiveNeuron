@@ -41,48 +41,88 @@ class SerialReader(QtCore.QThread):
 class NeuronDrawing(QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
-        self.setMinimumSize(275, 200)
+        self.setMinimumSize(360, 260)
+        self.setMaximumHeight(330)
         self.voltage = None
         self.active = (False, False, False)
         self.firing = False
         self.clamped = False
+        self.led_mask = None
 
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.scale(self.width() / 320, self.height() / 220)
+        scale = min(self.width() / 500, self.height() / 360)
+        painter.translate((self.width() - 500 * scale) / 2, (self.height() - 360 * scale) / 2)
+        painter.scale(scale, scale)
         painter.setPen(QtGui.QPen(QtGui.QColor('#778baa'), 8, QtCore.Qt.PenStyle.SolidLine,
-                                 QtCore.Qt.PenCapStyle.RoundCap))
-        for points in (((123, 100), (86, 60), (55, 55)), ((133, 86), (158, 37), (210, 27)),
-                       ((126, 129), (68, 167), (37, 149)), ((177, 112), (252, 112), (288, 81)),
-                       ((252, 112), (287, 150))):
+                                 QtCore.Qt.PenCapStyle.RoundCap, QtCore.Qt.PenJoinStyle.RoundJoin))
+        branches = (
+            ((262, 105), (280, 68), (300, 45), (305, 23)),
+            ((280, 68), (309, 66), (326, 46)), ((300, 45), (282, 28)),
+            ((237, 100), (231, 67), (219, 40), (205, 24)),
+            ((231, 67), (246, 44), (250, 22)), ((219, 40), (192, 40)),
+            ((205, 115), (167, 91), (140, 73), (115, 61)),
+            ((167, 91), (151, 54), (137, 38)), ((140, 73), (111, 85)),
+            ((265, 185), (292, 214), (325, 244), (350, 278)),
+            ((325, 244), (349, 230), (370, 235)), ((292, 214), (310, 199)),
+            ((240, 190), (240, 227), (238, 260), (230, 291)),
+            ((238, 260), (260, 276)), ((240, 227), (216, 243)),
+            ((205, 178), (180, 207), (144, 237), (105, 280)),
+            ((144, 237), (116, 235)), ((180, 207), (158, 191)),
+            ((285, 145), (315, 146), (343, 158), (375, 164), (408, 160), (440, 164), (467, 168)),
+            ((467, 168), (482, 146), (490, 128)), ((467, 168), (486, 181), (492, 202)),
+            ((467, 168), (492, 165)))
+        for points in branches:
             path = QtGui.QPainterPath(QtCore.QPointF(*points[0]))
             for point in points[1:]:
                 path.lineTo(*point)
             painter.drawPath(path)
-        painter.setBrush(QtGui.QColor('#f3c464' if self.firing else '#314763'))
+        painter.setBrush(QtGui.QColor('#4b422c' if self.firing else '#314763'))
         painter.setPen(QtGui.QPen(QtGui.QColor('#93b4d8'), 2))
-        painter.drawEllipse(QtCore.QPointF(150, 110), 37, 37)
+        painter.drawEllipse(QtCore.QPointF(240, 145), 48, 48)
+        painter.setFont(QtGui.QFont('Arial', 13))
         painter.setPen(QtGui.QColor('#e5edf9'))
-        painter.setFont(QtGui.QFont('Arial', 10))
         label = '—' if self.voltage is None else f'{self.voltage:.1f}'
-        painter.drawText(QtCore.QRectF(112, 92, 76, 34), QtCore.Qt.AlignmentFlag.AlignCenter, f'{label}\nmV')
-        for i, (name, color, x, y) in enumerate((('E1', '#5fdec1', 55, 55), ('E2', '#83baff', 210, 27),
-                                                ('I', '#d69cf5', 109, 136))):
+        painter.drawText(QtCore.QRectF(203, 143, 74, 36), QtCore.Qt.AlignmentFlag.AlignCenter, f'{label}\nmV')
+        for i, (name, color, x, y) in enumerate((('E1', '#5fdec1', 350, 278),
+                                                ('E2', '#83baff', 105, 280), ('I', '#d69cf5', 230, 291))):
             painter.setBrush(QtGui.QColor(color if self.active[i] else '#233047'))
             painter.setPen(QtGui.QPen(QtGui.QColor(color), 2))
-            painter.drawEllipse(QtCore.QPointF(x, y), 13, 13)
-            painter.drawText(QtCore.QRectF(x - 18, y + 16, 36, 20), QtCore.Qt.AlignmentFlag.AlignCenter, name)
+            painter.drawEllipse(QtCore.QPointF(x, y), 14, 14)
+            painter.drawText(QtCore.QRectF(x - 23, y + 17, 46, 22), QtCore.Qt.AlignmentFlag.AlignCenter, name)
+        leds = (('a', 1, 280, 204, '#ff9c8b'), ('b', 2, 240, 211, '#ff9c8b'),
+                ('c', 3, 185, 198, '#ff9c8b'), ('d', 4, 185, 102, '#83baff'),
+                ('e', 5, 235, 84, '#83baff'), ('f', 6, 269, 87, '#83baff'),
+                ('1', 7, 305, 145, '#f3c464'), ('2', 9, 340, 155, '#f3c464'),
+                ('3', 10, 371, 162, '#f3c464'), ('4', 11, 403, 160, '#f3c464'),
+                ('5', 12, 435, 164, '#f3c464'), ('S', 13, 240, 123, '#f3c464'))
+        painter.setFont(QtGui.QFont('Arial', 12, QtGui.QFont.Weight.Bold))
+        for name, bit, x, y, color in leds:
+            on = self.led_mask is not None and bool(self.led_mask & (1 << bit))
+            if on:
+                painter.setPen(QtCore.Qt.PenStyle.NoPen)
+                glow = QtGui.QColor(color)
+                glow.setAlpha(65)
+                painter.setBrush(glow)
+                painter.drawEllipse(QtCore.QPointF(x, y), 12, 12)
+            painter.setPen(QtGui.QPen(QtGui.QColor(color), 1.5))
+            painter.setBrush(QtGui.QColor(color if on else '#152235'))
+            painter.drawEllipse(QtCore.QPointF(x, y), 6, 6)
+            painter.setPen(QtGui.QColor(color))
+            painter.drawText(QtCore.QRectF(x - 14, y - 26, 28, 18), QtCore.Qt.AlignmentFlag.AlignCenter, name)
         painter.setPen(QtGui.QColor('#b7c5da'))
-        caption = 'Voltage held by clamp' if self.clamped else ('Action potential' if self.firing else 'Single compartment')
-        painter.drawText(QtCore.QRectF(0, 193, 320, 24), QtCore.Qt.AlignmentFlag.AlignCenter, caption)
+        painter.setFont(QtGui.QFont('Arial', 12))
+        caption = 'Voltage held by clamp' if self.clamped else 'Single-compartment model · axon animation illustrative'
+        painter.drawText(QtCore.QRectF(0, 332, 500, 24), QtCore.Qt.AlignmentFlag.AlignCenter, caption)
 
 
 class Viewer(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle('Interactive Neuron · UART viewer')
-        self.resize(1360, 900)
+        available = QtWidgets.QApplication.primaryScreen().availableGeometry()
+        self.resize(min(1480, available.width() - 40), min(980, available.height() - 60))
         self.parser = UARTParser()
         self.framer = LineBuffer()
         self.worker = None
@@ -124,8 +164,8 @@ class Viewer(QtWidgets.QMainWindow):
         split = QtWidgets.QSplitter()
         layout.addWidget(split, 1)
         side = QtWidgets.QWidget()
-        side.setMinimumWidth(290)
-        side.setMaximumWidth(390)
+        side.setMinimumWidth(390)
+        side.setMaximumWidth(470)
         left = QtWidgets.QVBoxLayout(side)
         self.source = QtWidgets.QLabel('No trace selected')
         self.source.setWordWrap(True)
@@ -136,14 +176,14 @@ class Viewer(QtWidgets.QMainWindow):
         left.addWidget(self.summary)
         self.drawing = NeuronDrawing()
         left.addWidget(self.drawing)
-        note = QtWidgets.QLabel('E1 / E2 / I highlight recorded touch events.\nThe soma flashes at plotted spikes in current clamp.')
+        note = QtWidgets.QLabel('a–c: sodium conductance · d–f: potassium conductance\nS: soma spike · 1–5: axon animation\nLED colours identify roles; lit states come from the board.')
         note.setWordWrap(True)
         left.addWidget(note)
         replay = QtWidgets.QHBoxLayout()
         self.play_button = self.button(replay, 'Replay', self.toggle_replay)
         replay.addWidget(QtWidgets.QLabel('Slowdown'))
         self.slowdown = QtWidgets.QComboBox()
-        for value in (1, 10, 50, 100, 200):
+        for value in (1, 10, 50, 100, 200, 300):
             self.slowdown.addItem(f'{value}×', value)
         self.slowdown.setCurrentIndex(3)
         replay.addWidget(self.slowdown)
@@ -156,7 +196,7 @@ class Viewer(QtWidgets.QMainWindow):
         left.addWidget(self.time_label)
         left.addWidget(QtWidgets.QLabel('Recordings'))
         self.history = QtWidgets.QListWidget()
-        self.history.setMaximumHeight(160)
+        self.history.setMaximumHeight(100)
         self.history.currentRowChanged.connect(self.select_run)
         left.addWidget(self.history)
         self.follow = QtWidgets.QCheckBox('Select newest recording')
@@ -164,14 +204,20 @@ class Viewer(QtWidgets.QMainWindow):
         left.addWidget(self.follow)
         self.details = QtWidgets.QPlainTextEdit()
         self.details.setReadOnly(True)
-        self.details.setMaximumHeight(175)
+        self.details.setMaximumHeight(110)
         self.details.setPlaceholderText('The STM32’s experiment settings and measurements appear here.')
         left.addWidget(self.details)
-        controls = QtWidgets.QLabel('On the board\nENTER: choose / confirm\nUP / DOWN: browse\nRIGHT: run confirmed experiment\nLEFT: automatic synaptic tests (current clamp)\n\nClose other serial terminals before connecting.\nOnly recorded results are plotted; no model runs on this computer.')
+        controls = QtWidgets.QLabel('On the board\nENTER: choose / confirm\nUP / DOWN: browse\nRIGHT: run / stop continuous mode\nLEFT: automatic synaptic tests (current clamp)\n\nClose other serial terminals before connecting.\nPlots and LEDs come from the STM32.')
         controls.setWordWrap(True)
         left.addWidget(controls)
         left.addStretch()
-        split.addWidget(side)
+        sidebar = QtWidgets.QScrollArea()
+        sidebar.setWidgetResizable(True)
+        sidebar.setMinimumWidth(410)
+        sidebar.setMaximumWidth(490)
+        sidebar.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        sidebar.setWidget(side)
+        split.addWidget(sidebar)
         self.tabs = QtWidgets.QTabWidget()
         split.addWidget(self.tabs)
         plots = QtWidgets.QWidget()
@@ -209,7 +255,7 @@ class Viewer(QtWidgets.QMainWindow):
         self.console.setLineWrapMode(QtWidgets.QPlainTextEdit.LineWrapMode.NoWrap)
         self.console.setFont(QtGui.QFont('Menlo', 11))
         self.tabs.addTab(self.console, 'UART console')
-        split.setSizes([320, 1040])
+        split.setSizes([430, 1050])
 
     @staticmethod
     def button(layout, text, callback):
@@ -262,7 +308,6 @@ class Viewer(QtWidgets.QMainWindow):
         if self.worker is not None:
             self.worker.requestInterruption()
             self.worker.wait(1500)
-        self.parser.finish()
         self.status.setText('Disconnected · recorded traces remain available')
 
     def serial_error(self, message):
@@ -272,6 +317,8 @@ class Viewer(QtWidgets.QMainWindow):
         worker = self.sender()
         if self.worker is worker:
             self.worker = None
+            self.parser.finish()
+            self.dirty = True
             self.connect_button.setText('Connect')
             self.ports.setEnabled(True)
         worker.deleteLater()
@@ -319,22 +366,43 @@ class Viewer(QtWidgets.QMainWindow):
         if changed:
             self.replaying = False
             self.play_button.setText('Replay')
-            self.replay_time = 0
+            self.replay_time = run.time_ms[0] if run.rows else 0
             self.plotted_rows = -1
         self.selected = run
+        self.play_button.setEnabled(not run.streaming)
+        self.slider.setEnabled(not run.streaming)
+        self.slowdown.setEnabled(not run.streaming)
+        if run.streaming:
+            self.replaying = False
+            self.play_button.setText('Live · 300×')
+            self.slowdown.setCurrentIndex(self.slowdown.findData(300))
+            if run.rows:
+                self.replay_time = run.time_ms[-1]
+        elif self.play_button.text().startswith('Live'):
+            self.play_button.setText('Replay')
         self.source.setText(('Voltage clamp' if run.voltage_clamp else 'Current clamp') +
                             (' · synaptic inputs' if 'press_mask' in run.columns else ' · electrode protocol'))
-        crossings = 'Voltage held; no firing inference' if run.voltage_clamp else f'{len(run.spike_times)} plotted upward zero crossings'
-        self.summary.setText(f'{len(run.rows)} samples · {run.time_ms[-1] if run.rows else 0:g} simulated ms\n{crossings}')
+        crossings = 'Voltage held; no firing inference' if run.voltage_clamp else (f'{int(run.values("spike_count")[-1])} spikes counted on STM32' if 'spike_count' in run.columns and run.rows else f'{len(run.spike_times)} plotted upward zero crossings')
+        self.summary.setText(f'{run.total_rows} received · {len(run.rows)} retained · {run.time_ms[-1] if run.rows else 0:g} sim ms\n{crossings}')
         self.details.setPlainText('\n'.join(run.messages))
-        if changed or len(run.rows) != self.plotted_rows:
-            self.redraw()
+        if changed or run.total_rows != self.plotted_rows:
+            if run.rows:
+                self.redraw()
+            else:
+                for plot in (self.voltage_plot, self.current_plot, self.event_plot):
+                    plot.clear()
+                self.drawing.voltage = None
+                self.drawing.led_mask = None
+                self.drawing.active = (False, False, False)
+                self.drawing.firing = False
+                self.drawing.clamped = run.voltage_clamp
+                self.drawing.update()
 
     def redraw(self):
         run = self.selected
         if run is None or not run.rows:
             return
-        self.plotted_rows = len(run.rows)
+        self.plotted_rows = run.total_rows
         for plot in (self.voltage_plot, self.current_plot, self.event_plot):
             plot.clear()
         times, volts = run.time_ms, run.voltage_mv
@@ -361,7 +429,8 @@ class Viewer(QtWidgets.QMainWindow):
                                  symbolBrush=COLORS[key], symbolPen=None)
         for plot, cursor in zip((self.voltage_plot, self.current_plot, self.event_plot), self.cursors):
             plot.addItem(cursor)
-        self.voltage_plot.setXRange(times[0], max(times[-1], times[0] + 0.1), padding=0.02)
+        left_edge = max(times[0], times[-1] - 50.0) if run.streaming else times[0]
+        self.voltage_plot.setXRange(left_edge, max(times[-1], left_edge + 0.1), padding=0.02)
         self.event_plot.setYRange(0.5, 3.5)
         self.show_cursor()
 
@@ -370,21 +439,23 @@ class Viewer(QtWidgets.QMainWindow):
         if run is None or not run.rows:
             return
         times = run.time_ms
-        t = min(self.replay_time, times[-1])
+        t = max(times[0], min(self.replay_time, times[-1]))
         index = max(0, bisect.bisect_right(times, t) - 1)
         self.drawing.voltage = run.voltage_mv[index]
         self.drawing.clamped = run.voltage_clamp
         window = max(0.1, 100 / self.slowdown.currentData())
         self.drawing.active = tuple(any(0 <= t - event < window for event in run.events(bit)) for bit in (1, 2, 4))
-        self.drawing.firing = any(0 <= t - spike < window for spike in run.spike_times)
+        self.drawing.led_mask = int(run.values('led_mask')[index]) if 'led_mask' in run.columns else None
+        self.drawing.firing = bool(self.drawing.led_mask & (1 << 13)) if self.drawing.led_mask is not None else any(0 <= t - spike < window for spike in run.spike_times)
         self.drawing.update()
         for cursor in self.cursors:
             cursor.setValue(t)
-        self.slider.setValue(round(10000 * t / max(times[-1], 0.001)))
+        self.slider.setValue(round(10000 * (t - times[0]) / max(times[-1] - times[0], 0.001)))
         wall = ''
         if 't_wall_ms' in run.columns:
             wall = f' · recorded real time {run.values("t_wall_ms")[index] / 1000:.2f} s'
-        self.time_label.setText(f'Simulation time: {t:.2f} ms{wall}')
+        led_note = '' if self.drawing.led_mask is not None else ' · LED states unavailable in this older trace'
+        self.time_label.setText(f'Simulation time: {t:.2f} ms{wall}{led_note}')
         self.time_label.setWordWrap(True)
 
     def toggle_replay(self):
@@ -392,18 +463,21 @@ class Viewer(QtWidgets.QMainWindow):
             return
         self.replaying = not self.replaying
         if self.replaying and self.replay_time >= self.selected.time_ms[-1]:
-            self.replay_time = 0
+            self.replay_time = self.selected.time_ms[0]
         self.last_tick = time.monotonic()
         self.play_button.setText('Pause' if self.replaying else 'Replay')
 
     def seek(self, value):
         if self.selected is not None and self.selected.rows:
-            self.replay_time = value / 10000 * self.selected.time_ms[-1]
+            times = self.selected.time_ms
+            self.replay_time = times[0] + value / 10000 * (times[-1] - times[0])
             self.show_cursor()
 
     def tick(self):
         now = time.monotonic()
-        if self.parser.active is not None and not self.parser.active.complete and now - self.last_data > 0.6:
+        if self.parser.active is not None and self.parser.active.streaming and now - self.last_data > 1:
+            self.status.setText('Live stream paused · waiting for UART data; RIGHT stops the board')
+        if self.parser.active is not None and not self.parser.active.live and not self.parser.active.complete and now - self.last_data > 0.6:
             self.parser.active.complete = True
             self.status.setText('Trace received · ready to replay or run another experiment')
             self.dirty = True

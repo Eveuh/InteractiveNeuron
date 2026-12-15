@@ -6,6 +6,7 @@
 
 #include "application.h"
 #include "leds.h"
+#include "live_stream.h"
 #include "main.h"
 #include "menu.h"
 #include "neuron.h"
@@ -32,6 +33,7 @@ StackType_t task1_stack[STACK_SIZE]; // Task stack.
 static float voltage_trace[5001];
 static void run_synaptic_test(uint8_t inputs);
 static void run_synaptic_interactive(Clamp clamp, float V_cmd);
+static void run_synaptic_continuous(Clamp clamp, float V_cmd);
 
 typedef struct {
   float voltage;
@@ -51,9 +53,47 @@ typedef struct {
   float i_current;
   float clamp_current;
   uint8_t presses;
+  uint16_t led_pattern;
 } SynapticSample;
 
 static SynapticSample synaptic_trace[501];
+
+typedef struct {
+  uint16_t activity;
+  bool spike;
+  uint16_t pattern;
+} LedSample;
+
+static LedSample led_trace[501];
+
+static uint32_t led_time_ms(void) { return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS); }
+
+static void store_led_sample(uint32_t index, const NeuronState *neuron, bool spike) {
+  led_trace[index].activity = leds_channel_pattern(neuron_g_na(neuron), neuron_g_k(neuron));
+  led_trace[index].spike = spike;
+}
+
+static void finish_led_animation(uint16_t activity, bool voltage_clamp) {
+  while (leds_animation_active(led_time_ms())) {
+    leds_experiment_update(activity, false, voltage_clamp, led_time_ms());
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  leds_experiment_reset();
+}
+
+static void replay_led_trace(bool voltage_clamp) {
+  printf("LED replay: 50 ms simulated at 100x slowdown; axon sequence is illustrative.\r\n");
+  leds_experiment_reset();
+  TickType_t wake = xTaskGetTickCount();
+  for (uint32_t i = 0; i <= 500U; i++) {
+    leds_experiment_update(led_trace[i].activity, led_trace[i].spike, voltage_clamp, led_time_ms());
+    led_trace[i].pattern = leds_current_pattern();
+    if (i < 500U && xTaskDelayUntil(&wake, pdMS_TO_TICKS(10)) == pdFALSE) {
+      wake = xTaskGetTickCount();
+    }
+  }
+  finish_led_animation(led_trace[500].activity, voltage_clamp);
+}
 
 // Time [ms], amplitude and returned current [µA/cm²]
 static float current_pulse(float t_ms, float amplitude) {
@@ -82,27 +122,27 @@ static float voltage_step_rate(float t_ms, float V_hold, float V_step) {
 }
 
 static void print_voltage_trace(float amplitude) {
-  printf("t_us,V_m_uV,J_cmd_nA_cm2\r\n");
+  printf("t_us,V_m_uV,J_cmd_nA_cm2,led_mask\r\n");
   for (uint32_t i = 0; i <= 5000; i += 10) {
     float t_ms = (float)i / 100.0f;
-    printf("%lu,%ld,%ld\r\n", (unsigned long)(i * 10U), (long)lroundf(voltage_trace[i] * 1000.0f),
-           (long)lroundf(current_pulse(t_ms, amplitude) * 1000.0f));
+    printf("%lu,%ld,%ld,%u\r\n", (unsigned long)(i * 10U), (long)lroundf(voltage_trace[i] * 1000.0f),
+           (long)lroundf(current_pulse(t_ms, amplitude) * 1000.0f), (unsigned int)led_trace[i / 10U].pattern);
   }
 }
 
 static void print_clamp_trace(void) {
-  printf("t_us,V_m_uV,J_Na_nA_cm2,J_K_nA_cm2,J_L_nA_cm2,J_C_nA_cm2,J_clamp_nA_cm2\r\n");
+  printf("t_us,V_m_uV,J_Na_nA_cm2,J_K_nA_cm2,J_L_nA_cm2,J_C_nA_cm2,J_clamp_nA_cm2,led_mask\r\n");
   for (uint32_t i = 0; i < 501; i++) {
     const VoltageClampSample *sample = &clamp_trace[i];
-    printf("%lu,%ld,%ld,%ld,%ld,%ld,%ld\r\n", (unsigned long)(i * 100U), (long)lroundf(sample->voltage * 1000.0f),
+    printf("%lu,%ld,%ld,%ld,%ld,%ld,%ld,%u\r\n", (unsigned long)(i * 100U), (long)lroundf(sample->voltage * 1000.0f),
            (long)lroundf(sample->sodium * 1000.0f), (long)lroundf(sample->potassium * 1000.0f),
            (long)lroundf(sample->leak * 1000.0f), (long)lroundf(sample->capacitive * 1000.0f),
-           (long)lroundf(sample->clamp * 1000.0f));
+           (long)lroundf(sample->clamp * 1000.0f), (unsigned int)led_trace[i].pattern);
   }
 }
 
 static void run_current_pulse(float amplitude) {
-  leds_soma(false);
+  leds_experiment_reset();
   NeuronState neuron;
   neuron_init(&neuron);
   printf("\r\nCurrent clamp: pulse=%ld nA/cm2, start=10000 us, duration=1000 us\r\n",
@@ -112,30 +152,34 @@ static void run_current_pulse(float amplitude) {
   }
   printf("Settled voltage: %ld uV\r\n", (long)lroundf(neuron.V_m * 1000.0f));
   voltage_trace[0] = neuron.V_m;
+  store_led_sample(0U, &neuron, false);
   float peak = neuron.V_m;
   uint32_t spike_count = 0U;
+  bool pending_spike = false;
   for (int i = 0; i < 5000; i++) {
     float t_ms = (float)i / 100.0f;
     float J_cmd = current_pulse(t_ms, amplitude);
     float previous_voltage = neuron.V_m;
     neuron_step_current_clamp(&neuron, J_cmd, 0.0f, 6.3f, 0.01f);
-    if (previous_voltage < 0.0f && neuron.V_m >= 0.0f) spike_count++;
+    if (previous_voltage < 0.0f && neuron.V_m >= 0.0f) {
+      spike_count++;
+      pending_spike = true;
+    }
     voltage_trace[i + 1] = neuron.V_m;
+    if ((i + 1) % 10 == 0) {
+      store_led_sample((uint32_t)(i + 1) / 10U, &neuron, pending_spike);
+      pending_spike = false;
+    }
     if (neuron.V_m > peak) peak = neuron.V_m;
   }
   printf("Detected spikes: %lu\r\n", (unsigned long)spike_count);
-  if (spike_count > 0U) {
-    printf("Soma indicator: 100 ms post-run flash\r\n");
-    leds_soma(true);
-    vTaskDelay(pdMS_TO_TICKS(100));
-    leds_soma(false);
-  }
+  replay_led_trace(false);
   print_voltage_trace(amplitude);
   printf("Peak voltage: %ld uV\r\n", (long)lroundf(peak * 1000.0f));
 }
 
 static void run_voltage_step(float V_step) {
-  leds_soma(false);
+  leds_experiment_reset();
   const float V_hold = -65.0f;
   NeuronState neuron;
   neuron_init(&neuron);
@@ -150,6 +194,7 @@ static void run_voltage_step(float V_step) {
     neuron.V_m = V_cmd;
     voltage_trace[i] = V_cmd;
     if (i % 10U == 0U) {
+      store_led_sample(i / 10U, &neuron, false);
       VoltageClampSample *sample = &clamp_trace[i / 10U];
       float rate = voltage_step_rate(t_ms, V_hold, V_step);
       sample->voltage = neuron.V_m;
@@ -163,6 +208,7 @@ static void run_voltage_step(float V_step) {
       neuron_hold_voltage(&neuron, V_cmd, 6.3f, 0.01f);
     }
   }
+  replay_led_trace(true);
   print_clamp_trace();
 }
 
@@ -182,6 +228,21 @@ static bool update_potentiometer(MenuState *menu) {
 }
 
 static void run_selected_experiment(MenuState *menu) {
+  if (menu->running_modes.stimulus == SYNAPTIC_LIVE) {
+    float command = 0.0f;
+    if (menu->running_modes.clamp == VOLTAGE_CLAMP) {
+      uint32_t raw = 0U;
+      menu->potentiometer_valid = potentiometer_read(&raw);
+      if (!menu->potentiometer_valid) {
+        printf("\r\nADC read failed; experiment was not started.\r\n");
+        return;
+      }
+      menu->potentiometer_raw = raw;
+      command = potentiometer_voltage(raw);
+    }
+    run_synaptic_continuous(menu->running_modes.clamp, command);
+    return;
+  }
   if (menu->running_modes.clamp == CURRENT_CLAMP && menu->running_modes.stimulus == SYNAPTIC) {
     run_synaptic_interactive(CURRENT_CLAMP, 0.0f);
     return;
@@ -220,23 +281,21 @@ static void run_synaptic_validation(void) {
 static void print_synaptic_trace(Clamp clamp) {
   printf("t_sim_us,t_wall_ms,V_m_uV,J_E1_nA_cm2,J_E2_nA_cm2,J_I_nA_cm2,J_syn_nA_cm2");
   if (clamp == VOLTAGE_CLAMP) printf(",J_clamp_nA_cm2");
-  printf(",press_mask\r\n");
+  printf(",press_mask,led_mask\r\n");
   for (uint32_t i = 0; i <= 500; i++) {
     const SynapticSample *sample = &synaptic_trace[i];
     float total = sample->e1_current + sample->e2_current + sample->i_current;
-    printf("%lu,%lu,%ld,%ld,%ld,%ld,%ld", (unsigned long)(i * 100U),
-           (unsigned long)sample->wall_ms, (long)lroundf(voltage_trace[i * 10U] * 1000.0f),
-           (long)lroundf(sample->e1_current * 1000.0f),
-           (long)lroundf(sample->e2_current * 1000.0f),
-           (long)lroundf(sample->i_current * 1000.0f),
+    printf("%lu,%lu,%ld,%ld,%ld,%ld,%ld", (unsigned long)(i * 100U), (unsigned long)sample->wall_ms,
+           (long)lroundf(voltage_trace[i * 10U] * 1000.0f), (long)lroundf(sample->e1_current * 1000.0f),
+           (long)lroundf(sample->e2_current * 1000.0f), (long)lroundf(sample->i_current * 1000.0f),
            (long)lroundf(total * 1000.0f));
     if (clamp == VOLTAGE_CLAMP) printf(",%ld", (long)lroundf(sample->clamp_current * 1000.0f));
-    printf(",%u\r\n", (unsigned int)sample->presses);
+    printf(",%u,%u\r\n", (unsigned int)sample->presses, (unsigned int)sample->led_pattern);
   }
 }
 
 static void run_synaptic_interactive(Clamp clamp, float V_cmd) {
-  leds_soma(false);
+  leds_experiment_reset();
   NeuronState neuron;
   neuron_init(&neuron);
   SynapseState synE1, synE2, synI;
@@ -255,8 +314,7 @@ static void run_synaptic_interactive(Clamp clamp, float V_cmd) {
   if (clamp == CURRENT_CLAMP) {
     printf("Electrode current: 0 uA/cm2.\r\n");
   } else {
-    printf("Holding voltage: %ld uV; synaptic inputs change clamp current.\r\n",
-           (long)lroundf(V_cmd * 1000.0f));
+    printf("Holding voltage: %ld uV; synaptic inputs change clamp current.\r\n", (long)lroundf(V_cmd * 1000.0f));
   }
   printf("Target: 5 s real = 50 ms simulated (100x slower).\r\n");
   printf("READY: touch E1/E2 for excitation, I for inhibition. Recording now.\r\n");
@@ -265,10 +323,7 @@ static void run_synaptic_interactive(Clamp clamp, float V_cmd) {
   uint32_t spikes = 0U;
   uint32_t late_batches = 0U;
   float peak = neuron.V_m;
-  bool soma_lit = false;
-  TickType_t soma_started = 0U;
   const TickType_t period = pdMS_TO_TICKS(10);
-  const TickType_t flash_duration = pdMS_TO_TICKS(100);
   TickType_t started = xTaskGetTickCount();
   TickType_t wake = started;
   for (uint32_t batch = 0; batch < 500U; batch++) {
@@ -292,15 +347,16 @@ static void run_synaptic_interactive(Clamp clamp, float V_cmd) {
     sample->e1_current = synapse_current(synE1.g, SYNAPSE_E1, neuron.V_m);
     sample->e2_current = synapse_current(synE2.g, SYNAPSE_E2, neuron.V_m);
     sample->i_current = synapse_current(synI.g, SYNAPSE_I, neuron.V_m);
-    sample->clamp_current = clamp == VOLTAGE_CLAMP
-                                ? neuron_clamp_current(&neuron, 0.0f,
-                                      sample->e1_current + sample->e2_current + sample->i_current)
-                                : 0.0f;
+    sample->clamp_current =
+        clamp == VOLTAGE_CLAMP
+            ? neuron_clamp_current(&neuron, 0.0f, sample->e1_current + sample->e2_current + sample->i_current)
+            : 0.0f;
     sample->presses = presses;
+    sample->led_pattern = leds_current_pattern();
+    bool batch_spike = false;
     for (uint32_t substep = 0; substep < 10U; substep++) {
-      float J_syn = synapse_current(synE1.g, SYNAPSE_E1, neuron.V_m)
-                  + synapse_current(synE2.g, SYNAPSE_E2, neuron.V_m)
-                  + synapse_current(synI.g, SYNAPSE_I, neuron.V_m);
+      float J_syn = synapse_current(synE1.g, SYNAPSE_E1, neuron.V_m) +
+                    synapse_current(synE2.g, SYNAPSE_E2, neuron.V_m) + synapse_current(synI.g, SYNAPSE_I, neuron.V_m);
       float previous_voltage = neuron.V_m;
       if (clamp == CURRENT_CLAMP) {
         neuron_step_current_clamp(&neuron, 0.0f, J_syn, 6.3f, 0.01f);
@@ -314,15 +370,11 @@ static void run_synaptic_interactive(Clamp clamp, float V_cmd) {
       if (neuron.V_m > peak) peak = neuron.V_m;
       if (clamp == CURRENT_CLAMP && previous_voltage < 0.0f && neuron.V_m >= 0.0f) {
         spikes++;
-        leds_soma(true);
-        soma_lit = true;
-        soma_started = xTaskGetTickCount();
+        batch_spike = true;
       }
     }
-    if (soma_lit && (TickType_t)(xTaskGetTickCount() - soma_started) >= flash_duration) {
-      leds_soma(false);
-      soma_lit = false;
-    }
+    leds_experiment_update(leds_channel_pattern(neuron_g_na(&neuron), neuron_g_k(&neuron)), batch_spike,
+                           clamp == VOLTAGE_CLAMP, led_time_ms());
     if (xTaskDelayUntil(&wake, period) == pdFALSE) {
       late_batches++;
       wake = xTaskGetTickCount();
@@ -335,26 +387,164 @@ static void run_synaptic_interactive(Clamp clamp, float V_cmd) {
   last->e2_current = synapse_current(synE2.g, SYNAPSE_E2, neuron.V_m);
   last->i_current = synapse_current(synI.g, SYNAPSE_I, neuron.V_m);
   last->clamp_current = clamp == VOLTAGE_CLAMP
-                              ? neuron_clamp_current(&neuron, 0.0f,
-                                    last->e1_current + last->e2_current + last->i_current)
-                              : 0.0f;
+                            ? neuron_clamp_current(&neuron, 0.0f, last->e1_current + last->e2_current + last->i_current)
+                            : 0.0f;
   last->presses = 0U;
-  if (soma_lit) {
-    TickType_t elapsed = xTaskGetTickCount() - soma_started;
-    if (elapsed < flash_duration) vTaskDelay(flash_duration - elapsed);
-  }
-  leds_soma(false);
+  last->led_pattern = leds_current_pattern();
+  finish_led_animation(leds_channel_pattern(neuron_g_na(&neuron), neuron_g_k(&neuron)), clamp == VOLTAGE_CLAMP);
   printf("Recording complete: simulated=50000 us, real=%lu ms, late_batches=%lu\r\n",
          (unsigned long)(captured_ticks * portTICK_PERIOD_MS), (unsigned long)late_batches);
-  printf("Touch events: E1=%lu E2=%lu I=%lu\r\n", (unsigned long)event_count[0],
-         (unsigned long)event_count[1], (unsigned long)event_count[2]);
+  printf("Touch events: E1=%lu E2=%lu I=%lu\r\n", (unsigned long)event_count[0], (unsigned long)event_count[1],
+         (unsigned long)event_count[2]);
   if (clamp == CURRENT_CLAMP) {
-    printf("Detected spikes: %lu; peak voltage: %ld uV\r\n", (unsigned long)spikes,
-           (long)lroundf(peak * 1000.0f));
+    printf("Detected spikes: %lu; peak voltage: %ld uV\r\n", (unsigned long)spikes, (long)lroundf(peak * 1000.0f));
   } else {
     printf("Voltage held: %ld uV; soma firing indicator off.\r\n", (long)lroundf(V_cmd * 1000.0f));
   }
   print_synaptic_trace(clamp);
+}
+
+static bool send_live_sample(Clamp clamp, const NeuronState *neuron, const SynapseState *e1, const SynapseState *e2,
+                             const SynapseState *inh, uint32_t steps, uint32_t wall_ms, uint32_t spikes,
+                             uint8_t presses) {
+  static char line[256];
+  float j_e1 = synapse_current(e1->g, SYNAPSE_E1, neuron->V_m);
+  float j_e2 = synapse_current(e2->g, SYNAPSE_E2, neuron->V_m);
+  float j_i = synapse_current(inh->g, SYNAPSE_I, neuron->V_m);
+  float j_syn = j_e1 + j_e2 + j_i;
+  float command = clamp == VOLTAGE_CLAMP ? neuron_clamp_current(neuron, 0.0f, j_syn) : 0.0f;
+  int length = snprintf(line, sizeof(line), "%lu,%lu,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%lu,%u,%u\r\n",
+                        (unsigned long)(steps * 10U), (unsigned long)wall_ms, (long)lroundf(neuron->V_m * 1000.0f),
+                        (long)lroundf(neuron_j_na(neuron) * 1000.0f), (long)lroundf(neuron_j_k(neuron) * 1000.0f),
+                        (long)lroundf(neuron_j_l(neuron) * 1000.0f), (long)lroundf(j_e1 * 1000.0f),
+                        (long)lroundf(j_e2 * 1000.0f), (long)lroundf(j_i * 1000.0f), (long)lroundf(j_syn * 1000.0f),
+                        (long)lroundf(command * 1000.0f), (unsigned long)spikes, (unsigned int)presses,
+                        (unsigned int)leds_current_pattern());
+  return length > 0 && (size_t)length < sizeof(line) && live_stream_send(line, (uint16_t)length);
+}
+
+static void run_synaptic_continuous(Clamp clamp, float V_cmd) {
+  leds_experiment_reset();
+  NeuronState neuron;
+  neuron_init(&neuron);
+  SynapseState e1, e2, inh;
+  synapse_init(&e1);
+  synapse_init(&e2);
+  synapse_init(&inh);
+  printf("\r\nLIVE BEGIN: %s; slowdown=300\r\n", clamp == CURRENT_CLAMP ? "current clamp" : "voltage clamp");
+  for (uint32_t i = 0; i < 20000U; i++) {
+    if (clamp == CURRENT_CLAMP)
+      neuron_step_current_clamp(&neuron, 0.0f, 0.0f, 6.3f, 0.01f);
+    else
+      neuron_hold_voltage(&neuron, V_cmd, 6.3f, 0.01f);
+  }
+  if (clamp == CURRENT_CLAMP)
+    printf("Electrode current: 0 uA/cm2.\r\n");
+  else
+    printf("Holding voltage: %ld uV; command frozen until stopped.\r\n", (long)lroundf(V_cmd * 1000.0f));
+  printf("Target: 300 ms real = 1 ms simulated; touch polling every 10 ms.\r\n");
+  printf("Live controls: release RIGHT, then press RIGHT again to stop; E1/E2/I active.\r\n");
+  printf("t_sim_us,t_wall_ms,V_m_uV,J_Na_nA_cm2,J_K_nA_cm2,J_L_nA_cm2,J_E1_nA_cm2,J_E2_nA_cm2,J_I_nA_cm2,J_syn_nA_cm2,%"
+         "s,spike_count,press_mask,led_mask\r\n",
+         clamp == VOLTAGE_CLAMP ? "J_clamp_nA_cm2" : "J_cmd_nA_cm2");
+  fflush(stdout);
+  live_stream_begin();
+  uint8_t previous_levels = touch_read_levels();
+  uint8_t pending_presses = 0U;
+  uint32_t events[3] = {0U, 0U, 0U};
+  uint32_t steps = 0U, spikes = 0U, skipped = 0U, late = 0U;
+  uint32_t last_sent_steps = UINT32_MAX;
+  uint32_t phase = 0U;
+  TickType_t started = xTaskGetTickCount();
+  TickType_t wake = started;
+  TickType_t button_changed = started;
+  bool button_candidate = HAL_GPIO_ReadPin(BTN_R_GPIO_Port, BTN_R_Pin) == GPIO_PIN_RESET;
+  bool button_stable = button_candidate;
+  if (send_live_sample(clamp, &neuron, &e1, &e2, &inh, 0U, 0U, 0U, 0U))
+    last_sent_steps = 0U;
+  else
+    skipped++;
+  const char *reason = "button";
+  for (;;) {
+    TickType_t now = xTaskGetTickCount();
+    bool reading = HAL_GPIO_ReadPin(BTN_R_GPIO_Port, BTN_R_Pin) == GPIO_PIN_RESET;
+    if (reading != button_candidate) {
+      button_candidate = reading;
+      button_changed = now;
+    }
+    if ((TickType_t)(now - button_changed) >= pdMS_TO_TICKS(30) && button_stable != button_candidate) {
+      button_stable = button_candidate;
+      if (button_stable) break;
+    }
+    if (steps > UINT32_MAX / 10U - 4U) {
+      reason = "timestamp limit";
+      break;
+    }
+    uint8_t levels = touch_read_levels();
+    uint8_t presses = touch_new_presses(levels, previous_levels);
+    previous_levels = levels;
+    pending_presses |= presses;
+    if (presses & TOUCH_E1_MASK) {
+      synapse_trigger(&e1, 0.1f);
+      events[0]++;
+    }
+    if (presses & TOUCH_E2_MASK) {
+      synapse_trigger(&e2, 0.1f);
+      events[1]++;
+    }
+    if (presses & TOUCH_I_MASK) {
+      synapse_trigger(&inh, 0.4f);
+      events[2]++;
+    }
+    uint32_t substeps = phase == 2U ? 4U : 3U;
+    bool batch_spike = false;
+    for (uint32_t i = 0; i < substeps; i++) {
+      float syn = synapse_current(e1.g, SYNAPSE_E1, neuron.V_m) + synapse_current(e2.g, SYNAPSE_E2, neuron.V_m) +
+                  synapse_current(inh.g, SYNAPSE_I, neuron.V_m);
+      float previous_voltage = neuron.V_m;
+      if (clamp == CURRENT_CLAMP)
+        neuron_step_current_clamp(&neuron, 0.0f, syn, 6.3f, 0.01f);
+      else
+        neuron_hold_voltage(&neuron, V_cmd, 6.3f, 0.01f);
+      synapse_step(&e1, 1.0f, 0.01f);
+      synapse_step(&e2, 1.0f, 0.01f);
+      synapse_step(&inh, 2.0f, 0.01f);
+      steps++;
+      if (clamp == CURRENT_CLAMP && previous_voltage < 0.0f && neuron.V_m >= 0.0f) {
+        spikes++;
+        batch_spike = true;
+      }
+    }
+    leds_experiment_update(leds_channel_pattern(neuron_g_na(&neuron), neuron_g_k(&neuron)), batch_spike,
+                           clamp == VOLTAGE_CLAMP, led_time_ms());
+    if (xTaskDelayUntil(&wake, pdMS_TO_TICKS(10)) == pdFALSE) {
+      late++;
+      wake = xTaskGetTickCount();
+    }
+    if (++phase == 3U) {
+      phase = 0U;
+      uint32_t wall_ms = (uint32_t)((TickType_t)(xTaskGetTickCount() - started) * portTICK_PERIOD_MS);
+      if (send_live_sample(clamp, &neuron, &e1, &e2, &inh, steps, wall_ms, spikes, pending_presses)) {
+        pending_presses = 0U;
+        last_sent_steps = steps;
+      } else
+        skipped++;
+    }
+  }
+  uint32_t captured_ms = (uint32_t)((TickType_t)(xTaskGetTickCount() - started) * portTICK_PERIOD_MS);
+  bool drained = live_stream_finish();
+  if (steps != last_sent_steps) {
+    live_stream_begin();
+    if (!send_live_sample(clamp, &neuron, &e1, &e2, &inh, steps, captured_ms, spikes, pending_presses)) skipped++;
+    if (!live_stream_finish()) drained = false;
+  }
+  finish_led_animation(leds_channel_pattern(neuron_g_na(&neuron), neuron_g_k(&neuron)), clamp == VOLTAGE_CLAMP);
+  printf("LIVE END: reason=%s; simulated=%lu us; real=%lu ms; skipped_frames=%lu; late_batches=%lu; spikes=%lu; "
+         "tx_complete=%u\r\n",
+         reason, (unsigned long)(steps * 10U), (unsigned long)captured_ms, (unsigned long)skipped, (unsigned long)late,
+         (unsigned long)spikes, (unsigned int)drained);
+  printf("Touch events: E1=%lu E2=%lu I=%lu\r\n", (unsigned long)events[0], (unsigned long)events[1],
+         (unsigned long)events[2]);
 }
 
 static void print_touch_levels(uint8_t levels) {
@@ -363,7 +553,7 @@ static void print_touch_levels(uint8_t levels) {
 }
 
 static void run_synaptic_test(uint8_t inputs) {
-  leds_soma(false);
+  leds_experiment_reset();
   NeuronState neuron;
   // starting voltage and gate values
   neuron_init(&neuron);
@@ -375,6 +565,8 @@ static void run_synaptic_test(uint8_t inputs) {
   }
   printf("Settled voltage: %ld uV\r\n", (long)lroundf(neuron.V_m * 1000.0f));
   voltage_trace[0] = neuron.V_m;
+  store_led_sample(0U, &neuron, false);
+  bool pending_spike = false;
 
   // create synapse variables
   SynapseState synE1;
@@ -400,12 +592,19 @@ static void run_synaptic_test(uint8_t inputs) {
 
     float J_syn = synapse_current(synE1.g, SYNAPSE_E1, neuron.V_m) + synapse_current(synE2.g, SYNAPSE_E2, neuron.V_m) +
                   synapse_current(synI.g, SYNAPSE_I, neuron.V_m);
+    float previous_voltage = neuron.V_m;
     neuron_step_current_clamp(&neuron, 0.0f, J_syn, 6.3f, 0.01f);
+    if (previous_voltage < 0.0f && neuron.V_m >= 0.0f) pending_spike = true;
     synapse_step(&synE1, 1.0f, 0.01f);
     synapse_step(&synE2, 1.0f, 0.01f);
     synapse_step(&synI, 2.0f, 0.01f);
     voltage_trace[i + 1] = neuron.V_m;
+    if ((i + 1) % 10 == 0) {
+      store_led_sample((uint32_t)(i + 1) / 10U, &neuron, pending_spike);
+      pending_spike = false;
+    }
   }
+  replay_led_trace(false);
   print_voltage_trace(0.0f);
 }
 
@@ -470,11 +669,12 @@ void task1_entry(void *args) {
     previous_down = current_down;
     bool right_pressed = previous_right == GPIO_PIN_SET && current_right == GPIO_PIN_RESET;
     bool left_pressed = previous_left == GPIO_PIN_SET && current_left == GPIO_PIN_RESET;
-    bool synaptic_current_clamp = menu.running_modes.clamp == CURRENT_CLAMP &&
-                                 menu.running_modes.stimulus == SYNAPTIC;
+    bool synaptic_current_clamp = menu.running_modes.clamp == CURRENT_CLAMP && menu.running_modes.stimulus == SYNAPTIC;
     if (menu.screen == SHOW_SELECTION && (right_pressed || (left_pressed && synaptic_current_clamp))) {
-      if (right_pressed) run_selected_experiment(&menu);
-      else run_synaptic_validation();
+      if (right_pressed)
+        run_selected_experiment(&menu);
+      else
+        run_synaptic_validation();
       menu_print(&menu);
       previous_enter = HAL_GPIO_ReadPin(BTN_ENTER_GPIO_Port, BTN_ENTER_Pin);
       previous_up = HAL_GPIO_ReadPin(BTN_UP_GPIO_Port, BTN_UP_Pin);
