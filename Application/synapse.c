@@ -1,0 +1,29 @@
+#include "synapse.h"
+
+float synapse_current(float conductance, SynapseInput synapse, float V_m) {
+  float E_syn;
+  if (synapse == SYNAPSE_E1 || synapse == SYNAPSE_E2) {
+    E_syn = 0.0f;
+  } else if (synapse == SYNAPSE_I) {
+    E_syn = -80.0f;
+  } else {
+    return 0.0f;
+  }
+  return conductance * (E_syn - V_m);
+}
+
+void synapse_init(SynapseState *state) {
+  state->drive = 0.0f;
+  state->g = 0.0f;
+}
+
+void synapse_trigger(SynapseState *state, float strength) { state->drive += strength; }
+
+void synapse_step(SynapseState *state, float tau_ms, float dt_ms) {
+  float old_g = state->g;
+  float old_drive = state->drive;
+  float dg_dt = (old_drive - old_g) / tau_ms;
+  float ddrive_dt = -old_drive / tau_ms;
+  state->g = old_g + dt_ms * dg_dt;
+  state->drive = old_drive + dt_ms * ddrive_dt;
+}

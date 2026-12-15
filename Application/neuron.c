@@ -97,9 +97,9 @@ float neuron_j_l(const NeuronState *state) {
   return G_L * (state->V_m - E_L); //
 } // J_{L}=0.3(Vₘ-E_{L})
 
-void neuron_step_current_clamp(NeuronState *state, float J_cmd, float Tc, float dt_ms) {
+void neuron_step_current_clamp(NeuronState *state, float J_cmd, float J_syn, float Tc, float dt_ms) {
   float J_ion = neuron_j_na(state) + neuron_j_k(state) + neuron_j_l(state);
-  float dV_dt = (J_cmd - J_ion) / C_M;
+  float dV_dt = (J_cmd + J_syn - J_ion) / C_M;
   neuron_update_gates(state, Tc, dt_ms);
   state->V_m += dt_ms * dV_dt;
 }
@@ -109,6 +109,6 @@ void neuron_hold_voltage(NeuronState *state, float V_cmd, float Tc, float dt_ms)
   neuron_update_gates(state, Tc, dt_ms);
 }
 
-float neuron_clamp_current(const NeuronState *state, float dV_cmd_dt) {
-  return (C_M * dV_cmd_dt + neuron_j_na(state) + neuron_j_k(state) + neuron_j_l(state));
+float neuron_clamp_current(const NeuronState *state, float dV_cmd_dt, float J_syn) {
+  return C_M * dV_cmd_dt + neuron_j_na(state) + neuron_j_k(state) + neuron_j_l(state) - J_syn;
 }

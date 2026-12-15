@@ -21,7 +21,7 @@ float neuron_j_na(const NeuronState *state);
 float neuron_j_k(const NeuronState *state);
 float neuron_j_l(const NeuronState *state);
 
-void neuron_step_current_clamp(NeuronState *state, float J_cmd, float Tc, float dt_ms);
+void neuron_step_current_clamp(NeuronState *state, float J_cmd, float J_syn, float Tc, float dt_ms);
 void neuron_hold_voltage(NeuronState *state, float V_cmd, float Tc, float dt_ms);
-float neuron_clamp_current(const NeuronState *state, float dV_cmd_dt);
+float neuron_clamp_current(const NeuronState *state, float dV_cmd_dt, float J_syn);
 #endif

@@ -9,5 +9,6 @@
 
 void touch_init(void);
 uint8_t touch_read_levels(void);
+uint8_t touch_new_presses(uint8_t current, uint8_t previous);
 
 #endif

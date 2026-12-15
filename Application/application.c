@@ -71,8 +71,7 @@ static void print_voltage_trace(float amplitude) {
   printf("t_us,V_m_uV,J_cmd_nA_cm2\r\n");
   for (uint32_t i = 0; i <= 5000; i += 10) {
     float t_ms = (float)i / 100.0f;
-    printf("%lu,%ld,%ld\r\n", (unsigned long)(i * 10U),
-           (long)lroundf(voltage_trace[i] * 1000.0f),
+    printf("%lu,%ld,%ld\r\n", (unsigned long)(i * 10U), (long)lroundf(voltage_trace[i] * 1000.0f),
            (long)lroundf(current_pulse(t_ms, amplitude) * 1000.0f));
   }
 }
@@ -81,12 +80,9 @@ static void print_clamp_trace(void) {
   printf("t_us,V_m_uV,J_Na_nA_cm2,J_K_nA_cm2,J_L_nA_cm2,J_C_nA_cm2,J_clamp_nA_cm2\r\n");
   for (uint32_t i = 0; i < 501; i++) {
     const VoltageClampSample *sample = &clamp_trace[i];
-    printf("%lu,%ld,%ld,%ld,%ld,%ld,%ld\r\n", (unsigned long)(i * 100U),
-           (long)lroundf(sample->voltage * 1000.0f),
-           (long)lroundf(sample->sodium * 1000.0f),
-           (long)lroundf(sample->potassium * 1000.0f),
-           (long)lroundf(sample->leak * 1000.0f),
-           (long)lroundf(sample->capacitive * 1000.0f),
+    printf("%lu,%ld,%ld,%ld,%ld,%ld,%ld\r\n", (unsigned long)(i * 100U), (long)lroundf(sample->voltage * 1000.0f),
+           (long)lroundf(sample->sodium * 1000.0f), (long)lroundf(sample->potassium * 1000.0f),
+           (long)lroundf(sample->leak * 1000.0f), (long)lroundf(sample->capacitive * 1000.0f),
            (long)lroundf(sample->clamp * 1000.0f));
   }
 }
@@ -98,7 +94,7 @@ static void run_current_pulse(float amplitude) {
   printf("\r\nCurrent clamp: pulse=%ld nA/cm2, start=10000 us, duration=1000 us\r\n",
          (long)lroundf(amplitude * 1000.0f));
   for (int i = 0; i < 20000; i++) {
-    neuron_step_current_clamp(&neuron, 0.0f, 6.3f, 0.01f);
+    neuron_step_current_clamp(&neuron, 0.0f, 0.0f, 6.3f, 0.01f);
   }
   printf("Settled voltage: %ld uV\r\n", (long)lroundf(neuron.V_m * 1000.0f));
   voltage_trace[0] = neuron.V_m;
@@ -108,7 +104,7 @@ static void run_current_pulse(float amplitude) {
     float t_ms = (float)i / 100.0f;
     float J_cmd = current_pulse(t_ms, amplitude);
     float previous_voltage = neuron.V_m;
-    neuron_step_current_clamp(&neuron, J_cmd, 6.3f, 0.01f);
+    neuron_step_current_clamp(&neuron, J_cmd, 0.0f, 6.3f, 0.01f);
     if (previous_voltage < 0.0f && neuron.V_m >= 0.0f) spike_count++;
     voltage_trace[i + 1] = neuron.V_m;
     if (neuron.V_m > peak) peak = neuron.V_m;
@@ -146,8 +142,8 @@ static void run_voltage_step(float V_step) {
       sample->sodium = neuron_j_na(&neuron);
       sample->potassium = neuron_j_k(&neuron);
       sample->leak = neuron_j_l(&neuron);
-      sample->clamp = neuron_clamp_current(&neuron, rate);
-      sample->capacitive = sample->clamp - neuron_clamp_current(&neuron, 0.0f);
+      sample->clamp = neuron_clamp_current(&neuron, rate, 0.0f);
+      sample->capacitive = sample->clamp - neuron_clamp_current(&neuron, 0.0f, 0.0f);
     }
     if (i < 5000U) {
       neuron_hold_voltage(&neuron, V_cmd, 6.3f, 0.01f);
@@ -159,11 +155,8 @@ static void run_voltage_step(float V_step) {
 static bool update_potentiometer(MenuState *menu) {
   uint32_t raw = 0;
   bool valid = potentiometer_read(&raw);
-  uint32_t difference = raw > menu->potentiometer_raw
-                            ? raw - menu->potentiometer_raw
-                            : menu->potentiometer_raw - raw;
-  bool changed = valid != menu->potentiometer_valid ||
-                 (valid && (difference >= 16U || raw == 0U || raw == 4095U));
+  uint32_t difference = raw > menu->potentiometer_raw ? raw - menu->potentiometer_raw : menu->potentiometer_raw - raw;
+  bool changed = valid != menu->potentiometer_valid || (valid && (difference >= 16U || raw == 0U || raw == 4095U));
   if (valid && raw == menu->potentiometer_raw && menu->potentiometer_valid) {
     changed = false;
   }
@@ -194,10 +187,8 @@ static void run_selected_experiment(MenuState *menu) {
 }
 
 static void print_touch_levels(uint8_t levels) {
-  printf("Touch levels: E1(PA0)=%u E2(PA8)=%u I(PA1)=%u\r\n",
-         (unsigned int)((levels & TOUCH_E1_MASK) != 0U),
-         (unsigned int)((levels & TOUCH_E2_MASK) != 0U),
-         (unsigned int)((levels & TOUCH_I_MASK) != 0U));
+  printf("Touch levels: E1(PA0)=%u E2(PA8)=%u I(PA1)=%u\r\n", (unsigned int)((levels & TOUCH_E1_MASK) != 0U),
+         (unsigned int)((levels & TOUCH_E2_MASK) != 0U), (unsigned int)((levels & TOUCH_I_MASK) != 0U));
 }
 
 void task1_entry(void *args) {
@@ -218,10 +209,19 @@ void task1_entry(void *args) {
   GPIO_PinState previous_right = HAL_GPIO_ReadPin(BTN_R_GPIO_Port, BTN_R_Pin);
   while (1) {
     uint8_t current_touch = touch_read_levels();
-    if (current_touch != previous_touch) {
-      print_touch_levels(current_touch);
-      previous_touch = current_touch;
+    uint8_t pressed = touch_new_presses(current_touch, previous_touch);
+    if (pressed & TOUCH_E1_MASK) {
+      printf("E1 pressed\r\n");
     }
+
+    if (pressed & TOUCH_E2_MASK) {
+      printf("E2 pressed\r\n");
+    }
+
+    if (pressed & TOUCH_I_MASK) {
+      printf("I pressed\r\n");
+    }
+    previous_touch = current_touch;
     TickType_t now = xTaskGetTickCount();
     if ((TickType_t)(now - last_potentiometer) >= pdMS_TO_TICKS(100)) {
       last_potentiometer = now;

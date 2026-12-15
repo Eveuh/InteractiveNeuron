@@ -17,3 +17,5 @@ uint8_t touch_read_levels(void) {
   if (HAL_GPIO_ReadPin(GPIOA, HW_TOUCH_I_PIN) == GPIO_PIN_SET) levels |= TOUCH_I_MASK;
   return levels;
 }
+
+uint8_t touch_new_presses(uint8_t current, uint8_t previous) { return current & (uint8_t)~previous; }
