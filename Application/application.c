@@ -10,6 +10,7 @@
 #include "menu.h"
 #include "neuron.h"
 #include "potentiometer.h"
+#include "synapse.h"
 #include "touch.h"
 
 #include "FreeRTOS.h"
@@ -29,6 +30,7 @@ StackType_t task1_stack[STACK_SIZE]; // Task stack.
 
 // Initial voltage plus 5,000 simulation steps (50 ms at 0.01 ms).
 static float voltage_trace[5001];
+static void run_synaptic_test(uint8_t inputs);
 
 typedef struct {
   float voltage;
@@ -168,6 +170,18 @@ static bool update_potentiometer(MenuState *menu) {
 }
 
 static void run_selected_experiment(MenuState *menu) {
+  if (menu->running_modes.clamp == CURRENT_CLAMP && menu->running_modes.stimulus == SYNAPTIC) {
+    printf("\r\nTEST 1: E1\r\n");
+    run_synaptic_test(TOUCH_E1_MASK);
+
+    printf("\r\nTEST 2: E1 + E2\r\n");
+    run_synaptic_test(TOUCH_E1_MASK | TOUCH_E2_MASK);
+
+    printf("\r\nTEST 3: E1 + E2 + I\r\n");
+    run_synaptic_test(TOUCH_E1_MASK | TOUCH_E2_MASK | TOUCH_I_MASK);
+
+    return;
+  }
   if (menu->running_modes.stimulus != ELECTRICAL) {
     printf("\r\nThis experiment is not implemented yet.\r\n");
     return;
@@ -189,6 +203,53 @@ static void run_selected_experiment(MenuState *menu) {
 static void print_touch_levels(uint8_t levels) {
   printf("Touch levels: E1(PA0)=%u E2(PA8)=%u I(PA1)=%u\r\n", (unsigned int)((levels & TOUCH_E1_MASK) != 0U),
          (unsigned int)((levels & TOUCH_E2_MASK) != 0U), (unsigned int)((levels & TOUCH_I_MASK) != 0U));
+}
+
+static void run_synaptic_test(uint8_t inputs) {
+  leds_soma(false);
+  NeuronState neuron;
+  // starting voltage and gate values
+  neuron_init(&neuron);
+  printf("\r\nCurrent clamp: synaptic test\r\n");
+  // let the neuron evolve with zero electrode current and zero synaptic current
+  // until it approaches its resting equilibrium
+  for (int i = 0; i < 20000; i++) {
+    neuron_step_current_clamp(&neuron, 0.0f, 0.0f, 6.3f, 0.01f);
+  }
+  printf("Settled voltage: %ld uV\r\n", (long)lroundf(neuron.V_m * 1000.0f));
+  voltage_trace[0] = neuron.V_m;
+
+  // create synapse variables
+  SynapseState synE1;
+  SynapseState synE2;
+  SynapseState synI;
+
+  synapse_init(&synE1);
+  synapse_init(&synE2);
+  synapse_init(&synI);
+
+  for (int i = 0; i < 5000; i++) {
+    if (i == 1000) {
+      if (inputs & TOUCH_E1_MASK) {
+        synapse_trigger(&synE1, 0.1f);
+      }
+      if (inputs & TOUCH_E2_MASK) {
+        synapse_trigger(&synE2, 0.1f);
+      }
+      if (inputs & TOUCH_I_MASK) {
+        synapse_trigger(&synI, 0.4f);
+      }
+    }
+
+    float J_syn = synapse_current(synE1.g, SYNAPSE_E1, neuron.V_m) + synapse_current(synE2.g, SYNAPSE_E2, neuron.V_m) +
+                  synapse_current(synI.g, SYNAPSE_I, neuron.V_m);
+    neuron_step_current_clamp(&neuron, 0.0f, J_syn, 6.3f, 0.01f);
+    synapse_step(&synE1, 1.0f, 0.01f);
+    synapse_step(&synE2, 1.0f, 0.01f);
+    synapse_step(&synI, 2.0f, 0.01f);
+    voltage_trace[i + 1] = neuron.V_m;
+  }
+  print_voltage_trace(0.0f);
 }
 
 void task1_entry(void *args) {

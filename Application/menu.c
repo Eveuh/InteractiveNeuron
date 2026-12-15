@@ -121,21 +121,13 @@ static const char *stimulus_name(Stimulus stimulus, Clamp clamp) {
 }
 
 // Each row has 46 content characters, with one space on each side.
-static void menu_border(void) {
-  printf("+------------------------------------------------+\r\n");
-}
+static void menu_border(void) { printf("+------------------------------------------------+\r\n"); }
 
-static void menu_line(const char *text) {
-  printf("| %-46.46s |\r\n", text);
-}
+static void menu_line(const char *text) { printf("| %-46.46s |\r\n", text); }
 
-static void menu_field(const char *label, const char *value) {
-  printf("| %-12.12s%-34.34s |\r\n", label, value);
-}
+static void menu_field(const char *label, const char *value) { printf("| %-12.12s%-34.34s |\r\n", label, value); }
 
-static void menu_option(char marker, const char *text) {
-  printf("| %c %-44.44s |\r\n", marker, text);
-}
+static void menu_option(char marker, const char *text) { printf("| %c %-44.44s |\r\n", marker, text); }
 
 static void menu_command(const MenuState *menu) {
   if (!menu->potentiometer_valid) {
@@ -144,12 +136,12 @@ static void menu_command(const MenuState *menu) {
   }
   char text[35];
   bool current = menu->running_modes.clamp == CURRENT_CLAMP;
-  float command = current ? potentiometer_current(menu->potentiometer_raw)
-                          : potentiometer_voltage(menu->potentiometer_raw);
+  float command =
+      current ? potentiometer_current(menu->potentiometer_raw) : potentiometer_voltage(menu->potentiometer_raw);
   long milli = (long)lroundf(command * 1000.0f);
   long magnitude = milli < 0 ? -milli : milli;
-  snprintf(text, sizeof(text), "%s%ld.%03ld %s", milli < 0 ? "-" : "",
-           magnitude / 1000L, magnitude % 1000L, current ? "uA/cm2" : "mV");
+  snprintf(text, sizeof(text), "%s%ld.%03ld %s", milli < 0 ? "-" : "", magnitude / 1000L, magnitude % 1000L,
+           current ? "uA/cm2" : "mV");
   menu_field("Command:", text);
   menu_field("Protocol:", current ? "1 ms pulse at 10 ms" : "0.1 ms ramp at 10 ms");
   if (!current) menu_field("Holding:", "-65 mV");
@@ -175,7 +167,7 @@ void menu_print(const MenuState *menu) {
       } else if (!menu->potentiometer_valid) {
         menu_line("RIGHT: ADC unavailable");
       } else {
-        menu_line("RIGHT: Run experiment");
+        menu_line("RIGHT: Run 3 synaptic tests");
       }
       break;
 
