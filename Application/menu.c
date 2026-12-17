@@ -59,10 +59,8 @@ void menu_up(MenuState *menu) {
         menu->highlighted_modes.stimulus = SYNAPTIC_LIVE;
       } else if (menu->highlighted_modes.stimulus == SYNAPTIC) {
         menu->highlighted_modes.stimulus = ELECTRICAL;
-      } else if (menu->highlighted_modes.stimulus == MECHANICAL) {
-        menu->highlighted_modes.stimulus = SYNAPTIC;
       } else if (menu->highlighted_modes.stimulus == SYNAPTIC_LIVE) {
-        menu->highlighted_modes.stimulus = MECHANICAL;
+        menu->highlighted_modes.stimulus = SYNAPTIC;
       }
       break;
     case CONFIRM_SELECTION:
@@ -85,8 +83,6 @@ void menu_down(MenuState *menu) {
       if (menu->highlighted_modes.stimulus == ELECTRICAL) {
         menu->highlighted_modes.stimulus = SYNAPTIC;
       } else if (menu->highlighted_modes.stimulus == SYNAPTIC) {
-        menu->highlighted_modes.stimulus = MECHANICAL;
-      } else if (menu->highlighted_modes.stimulus == MECHANICAL) {
         menu->highlighted_modes.stimulus = SYNAPTIC_LIVE;
       } else if (menu->highlighted_modes.stimulus == SYNAPTIC_LIVE) {
         menu->highlighted_modes.stimulus = ELECTRICAL;
@@ -115,9 +111,6 @@ static const char *stimulus_name(Stimulus stimulus, Clamp clamp) {
 
     case SYNAPTIC:
       return "Synaptic inputs";
-
-    case MECHANICAL:
-      return "Mechanical stimulation";
 
     case SYNAPTIC_LIVE:
       return "Continuous synaptic inputs";
@@ -236,8 +229,6 @@ void menu_print(const MenuState *menu) {
                   stimulus_name(ELECTRICAL, menu->selected_modes.clamp));
       menu_option(menu->highlighted_modes.stimulus == SYNAPTIC ? '>' : ' ',
                   stimulus_name(SYNAPTIC, menu->selected_modes.clamp));
-      menu_option(menu->highlighted_modes.stimulus == MECHANICAL ? '>' : ' ',
-                  stimulus_name(MECHANICAL, menu->selected_modes.clamp));
       menu_option(menu->highlighted_modes.stimulus == SYNAPTIC_LIVE ? '>' : ' ',
                   stimulus_name(SYNAPTIC_LIVE, menu->selected_modes.clamp));
       menu_line("");
