@@ -45,6 +45,7 @@ extern ADC_HandleTypeDef hadc1;
 extern TIM_HandleTypeDef htim2;
 extern TIM_HandleTypeDef htim5;
 extern UART_HandleTypeDef huart2;
+extern SPI_HandleTypeDef hspi2;
 /* USER CODE END EC */
 
 /* Exported macro ------------------------------------------------------------*/
@@ -81,7 +82,14 @@ void Error_Handler(void);
 #define LED1_GPIO_Port      GPIOB
 
 /* USER CODE BEGIN Private defines */
-
+#define OB_SPI_MOSI_Pin       GPIO_PIN_3
+#define OB_SPI_MOSI_GPIO_Port GPIOC
+#define OB_SPI_SCK_Pin        GPIO_PIN_13
+#define OB_SPI_SCK_GPIO_Port  GPIOB
+#define OB_SPI_MISO_Pin       GPIO_PIN_14
+#define OB_SPI_MISO_GPIO_Port GPIOB
+#define IMU_CS_Pin            GPIO_PIN_12
+#define IMU_CS_GPIO_Port      GPIOB
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus

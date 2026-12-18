@@ -6,7 +6,10 @@ bool potentiometer_read(uint32_t *raw) {
     return false;
   }
   *raw = HAL_ADC_GetValue(&hadc1);
-  return *raw <= 4095U;
+  if (*raw > 4095U) return false;
+  if (*raw <= 16U) *raw = 0U;
+  else if (*raw >= 4079U) *raw = 4095U;
+  return true;
 }
 
 float potentiometer_current(uint32_t raw) {

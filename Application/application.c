@@ -5,6 +5,7 @@
  */
 
 #include "application.h"
+#include "imu.h"
 #include "leds.h"
 #include "live_stream.h"
 #include "main.h"
@@ -611,6 +612,12 @@ static void run_synaptic_test(uint8_t inputs) {
 void task1_entry(void *args) {
   UNUSED(args);
   tband_freertos_scheduler_started();
+  imu_check_connection();
+  if (imu_init()) {
+    printf("IMU initialization OK\r\n");
+  } else {
+    printf("IMU initialization failed\r\n");
+  }
   leds_init();
   touch_init();
   MenuState menu;

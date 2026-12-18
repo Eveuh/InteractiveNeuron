@@ -6,7 +6,7 @@ void touch_init(void) {
   GPIO_InitTypeDef gpio = {0};
   gpio.Pin = HW_TOUCH_E1_PIN | HW_TOUCH_E2_PIN | HW_TOUCH_I_PIN;
   gpio.Mode = GPIO_MODE_INPUT;
-  gpio.Pull = GPIO_NOPULL;
+  gpio.Pull = GPIO_PULLDOWN;
   HAL_GPIO_Init(GPIOA, &gpio);
 }
 

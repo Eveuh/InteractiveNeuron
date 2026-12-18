@@ -73,8 +73,10 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Application/buttons.c
     Application/synapse.c
     Application/live_stream.c
+    Application/imu.c
 
     # Add user sources here
+    Drivers/lsm6dsv16bx/src/lsm6dsv16bx.c
 )
 
 # Add include paths
@@ -92,6 +94,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # App:
     Application/
     # Add user defined include paths
+    Drivers/lsm6dsv16bx/inc
 )
 
 # Add project symbols (macros)
