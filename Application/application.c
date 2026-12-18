@@ -548,10 +548,10 @@ static void run_synaptic_continuous(Clamp clamp, float V_cmd) {
          (unsigned long)events[2]);
 }
 
-static void print_touch_levels(uint8_t levels) {
-  printf("Touch levels: E1(PA0)=%u E2(PA8)=%u I(PA1)=%u\r\n", (unsigned int)((levels & TOUCH_E1_MASK) != 0U),
-         (unsigned int)((levels & TOUCH_E2_MASK) != 0U), (unsigned int)((levels & TOUCH_I_MASK) != 0U));
-}
+// static void print_touch_levels(uint8_t levels) {
+//   printf("Touch levels: E1(PA0)=%u E2(PA8)=%u I(PA1)=%u\r\n", (unsigned int)((levels & TOUCH_E1_MASK) != 0U),
+//          (unsigned int)((levels & TOUCH_E2_MASK) != 0U), (unsigned int)((levels & TOUCH_I_MASK) != 0U));
+// }
 
 static void run_synaptic_test(uint8_t inputs) {
   leds_experiment_reset();
@@ -628,25 +628,22 @@ static void print_imu_report(const ImuReport *report) {
   }
   printf("IMU #%lu: %lu/%lu samples, %lu Hz, acquisition=%lu ms, pause=%lu ms, clock=%lu Hz\r\n",
          (unsigned long)report->sequence, (unsigned long)report->count, (unsigned long)IMU_SAMPLE_COUNT,
-         (unsigned long)IMU_SAMPLE_RATE_HZ, (unsigned long)report->acquisition_ms,
-         (unsigned long)IMU_PAUSE_MS, (unsigned long)report->core_hz);
-  printf("IMU motion: A peak=%lu/%lu -> %s; B mean=%lu/%lu -> %s (raw-count changes)\r\n",
-         (unsigned long)report->peak, (unsigned long)IMU_PEAK_THRESHOLD,
-         report->peak >= IMU_PEAK_THRESHOLD ? "MOVING" : "STILL",
+         (unsigned long)IMU_SAMPLE_RATE_HZ, (unsigned long)report->acquisition_ms, (unsigned long)IMU_PAUSE_MS,
+         (unsigned long)report->core_hz);
+  printf("IMU motion: A peak=%lu/%lu -> %s; B mean=%lu/%lu -> %s (raw-count changes)\r\n", (unsigned long)report->peak,
+         (unsigned long)IMU_PEAK_THRESHOLD, report->peak >= IMU_PEAK_THRESHOLD ? "MOVING" : "STILL",
          (unsigned long)report->mean, (unsigned long)IMU_MEAN_THRESHOLD,
          report->mean >= IMU_MEAN_THRESHOLD ? "MOVING" : "STILL");
   if (report->profiling_available && report->core_hz != 0U) {
-    printf("IMU A: %lu cycles, %lu ns, %lu pJ; B: %lu cycles, %lu ns, %lu pJ\r\n",
-           (unsigned long)report->peak_cycles,
+    printf("IMU A: %lu cycles, %lu ns, %lu pJ; B: %lu cycles, %lu ns, %lu pJ\r\n", (unsigned long)report->peak_cycles,
            (unsigned long)((uint64_t)report->peak_cycles * 1000000000U / report->core_hz),
-           (unsigned long)((uint64_t)report->peak_cycles * 500U),
-           (unsigned long)report->mean_cycles,
+           (unsigned long)((uint64_t)report->peak_cycles * 500U), (unsigned long)report->mean_cycles,
            (unsigned long)((uint64_t)report->mean_cycles * 1000000000U / report->core_hz),
            (unsigned long)((uint64_t)report->mean_cycles * 500U));
-  } else printf("IMU profiling unavailable: cycle counter did not advance.\r\n");
+  } else
+    printf("IMU profiling unavailable: cycle counter did not advance.\r\n");
   if (report->profiling_available && !report->experiment_active) {
-    printf("IMU energy model: acquisition + one algorithm + %lu ms nominal sleep.\r\n",
-           (unsigned long)IMU_PAUSE_MS);
+    printf("IMU energy model: acquisition + one algorithm + %lu ms nominal sleep.\r\n", (unsigned long)IMU_PAUSE_MS);
     printf("IMU A estimate: active=%lu nJ, sleep=%lu nJ, total=%lu nJ\r\n",
            (unsigned long)lroundf(report->power_a.active_energy_uj * 1000.0f),
            (unsigned long)lroundf(report->power_a.sleep_energy_uj * 1000.0f),
@@ -671,8 +668,7 @@ static bool any_button_pressed(void) {
 static void wait_for_activity(void) {
   leds_experiment_reset();
   printf("Idle: move the board to wake, or press a button. Motion checks use 2 s windows with 2 s pauses.\r\n");
-  while (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50)) == 0U &&
-         !any_button_pressed() && touch_read_levels() == 0U) {
+  while (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50)) == 0U && !any_button_pressed() && touch_read_levels() == 0U) {
   }
   printf("Activity detected: controls awake.\r\n");
 }
@@ -687,7 +683,7 @@ void task1_entry(void *args) {
   update_potentiometer(&menu);
   menu_print(&menu);
   uint8_t previous_touch = touch_read_levels();
-  print_touch_levels(previous_touch);
+  // print_touch_levels(previous_touch);
   TickType_t last_potentiometer = xTaskGetTickCount();
   GPIO_PinState previous_enter = HAL_GPIO_ReadPin(BTN_ENTER_GPIO_Port, BTN_ENTER_Pin);
   GPIO_PinState previous_up = HAL_GPIO_ReadPin(BTN_UP_GPIO_Port, BTN_UP_Pin);

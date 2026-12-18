@@ -1,7 +1,0 @@
-{
-  "original_sha256": {
-    "imu.c": "29704e920fbc4b161a1457901fc1b8ee88d95b21c6b1c121ab4a6ec055e6856e",
-    "imu.h": "707a8d4d993e34c7d2adab74706e3c7b55a66b3f6edd1b7facfc1670e86c77bf"
-  },
-  "rollback": "Restore imu.c and imu.h to Application/ from this backup, then rebuild."
-}
