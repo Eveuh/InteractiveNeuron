@@ -64,9 +64,18 @@ The acquisition period is budgeted entirely at active power even though the RTOS
 
 The model also excludes actual IMU, shield, LEDs, USB/ST-Link and regulator consumption. Cycles overlapping neuron experiments are marked and their energy comparison is suppressed. Use quiet-menu recordings, record the assumptions in the report, and compare processing energy separately. Shared overhead and interrupt wake-ups limit the accuracy of this simple model; state these assumptions alongside the results.
 
+## UART output
+
+Set `IMU_DEBUG` in `imu.h`, then rebuild and upload:
+
+- `0` (default): one short `IMU: MOVING` or `IMU: STILL` message per available report.
+- `1`: detailed acquisition, detector, cycle/time and energy results for testing and the report.
+
+Initialization and recording errors are printed in both settings. Both algorithms, profiling, energy calculations and idle/wake behaviour still run in both settings. Reports are printed outside neuron experiments.
+
 ## Board checks
 
-1. Upload/reset with the board still. After about four seconds expect IMU #1 with 60/60 samples and small features. Check the clock, nonzero cycles and labelled A/B energy estimates. The nominal sleep duration is the configured pause, not a measured CPU duration.
+1. Set `IMU_DEBUG` to `1`, rebuild and upload/reset with the board still. After about four seconds expect IMU #1 with 60/60 samples and small features. Check the clock, nonzero cycles and labelled A/B energy estimates. The nominal sleep duration is the configured pause, not a measured CPU duration.
 2. Record several still windows to establish the noise floor. Wait 15 seconds without activity and confirm the idle message.
 3. Move the board during acquisition; confirm larger features and wake. A button should also wake within roughly 50 ms. To inspect CPU Sleep entry, set a debugger breakpoint in `vApplicationIdleHook()` or `HAL_PWR_EnterSLEEPMode()`.
 4. Compare stillness, brief movement and sustained movement repeatedly. Adjust thresholds based on false positives/misses.

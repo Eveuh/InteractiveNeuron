@@ -614,14 +614,22 @@ static void print_imu_report(const ImuReport *report) {
     printf("IMU initialization failed; neuron controls remain available.\r\n");
     return;
   }
-  printf("IMU #%lu: %lu/%lu samples, %lu Hz, acquisition=%lu ms, pause=%lu ms, clock=%lu Hz\r\n",
-         (unsigned long)report->sequence, (unsigned long)report->count, (unsigned long)IMU_SAMPLE_COUNT,
-         (unsigned long)IMU_SAMPLE_RATE_HZ, (unsigned long)report->acquisition_ms,
-         (unsigned long)IMU_PAUSE_MS, (unsigned long)report->core_hz);
   if (!report->valid) {
     printf("IMU window rejected: SPI/FIFO error, overflow, unexpected data or acquisition timeout.\r\n");
     return;
   }
+  if (IMU_DEBUG == 0) {
+    if (report->peak >= IMU_PEAK_THRESHOLD || report->mean >= IMU_MEAN_THRESHOLD) {
+      printf("IMU: MOVING\r\n");
+    } else {
+      printf("IMU: STILL\r\n");
+    }
+    return;
+  }
+  printf("IMU #%lu: %lu/%lu samples, %lu Hz, acquisition=%lu ms, pause=%lu ms, clock=%lu Hz\r\n",
+         (unsigned long)report->sequence, (unsigned long)report->count, (unsigned long)IMU_SAMPLE_COUNT,
+         (unsigned long)IMU_SAMPLE_RATE_HZ, (unsigned long)report->acquisition_ms,
+         (unsigned long)IMU_PAUSE_MS, (unsigned long)report->core_hz);
   printf("IMU motion: A peak=%lu/%lu -> %s; B mean=%lu/%lu -> %s (raw-count changes)\r\n",
          (unsigned long)report->peak, (unsigned long)IMU_PEAK_THRESHOLD,
          report->peak >= IMU_PEAK_THRESHOLD ? "MOVING" : "STILL",

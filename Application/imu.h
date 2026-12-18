@@ -30,6 +30,7 @@ bool imu_read_sample(struct imu_sample *sample);
 ImuReadResult imu_poll_sample(struct imu_sample *sample);
 bool imu_flush(void);
 
+#define IMU_DEBUG 0
 #define IMU_SAMPLE_RATE_HZ 30U
 #define IMU_SAMPLE_COUNT 60U
 #define IMU_PAUSE_MS 2000U

@@ -1,12 +1,10 @@
 #include "power.h"
 #include "main.h"
 
-void vApplicationIdleHook(void) {
-  HAL_PWR_EnterSLEEPMode(PWR_MAINREGULATOR_ON, PWR_SLEEPENTRY_WFI);
-}
+void vApplicationIdleHook(void) { HAL_PWR_EnterSLEEPMode(PWR_MAINREGULATOR_ON, PWR_SLEEPENTRY_WFI); }
 
-PowerEstimate power_estimate(uint32_t acquisition_ms, uint32_t processing_cycles,
-                             uint32_t sleep_ms, uint32_t clock_hz) {
+PowerEstimate power_estimate(uint32_t acquisition_ms, uint32_t processing_cycles, uint32_t sleep_ms,
+                             uint32_t clock_hz) {
   PowerEstimate estimate = {0};
   if (clock_hz == 0U) return estimate;
 
