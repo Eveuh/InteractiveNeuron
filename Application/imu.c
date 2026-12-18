@@ -210,7 +210,6 @@ static void imu_task_entry(void *args) {
     report.initialized = true;
     report.core_hz = SystemCoreClock;
     report.sequence = ++window_number;
-    PowerSnapshot cycle_start = power_snapshot();
     uint32_t experiments_before = experiments_started;
     bool experiment_was_running = experiment_running;
 
@@ -225,7 +224,8 @@ static void imu_task_entry(void *args) {
     }
 
     vTaskDelay(pdMS_TO_TICKS(IMU_PAUSE_MS));
-    report.power = power_measure(cycle_start, power_snapshot(), report.core_hz);
+    report.power_a = power_estimate(report.acquisition_ms, report.peak_cycles, IMU_PAUSE_MS, report.core_hz);
+    report.power_b = power_estimate(report.acquisition_ms, report.mean_cycles, IMU_PAUSE_MS, report.core_hz);
     report.experiment_active = experiment_was_running || experiment_running ||
                                experiments_started != experiments_before;
     xQueueOverwrite(report_queue, &report);

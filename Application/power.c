@@ -1,48 +1,24 @@
 #include "power.h"
 #include "main.h"
 
-static volatile uint64_t sleep_ticks;
-
-uint32_t power_timer_hz(void) {
-  RCC_ClkInitTypeDef clocks;
-  uint32_t latency;
-  HAL_RCC_GetClockConfig(&clocks, &latency);
-  uint32_t timer_hz = HAL_RCC_GetPCLK1Freq();
-  if (clocks.APB1CLKDivider != RCC_HCLK_DIV1) timer_hz *= 2U;
-  return timer_hz / (htim2.Instance->PSC + 1U);
-}
-
 void vApplicationIdleHook(void) {
-  uint32_t primask = __get_PRIMASK();
-  __disable_irq();
-  if ((SCB->ICSR & (SCB_ICSR_PENDSVSET_Msk | SCB_ICSR_PENDSTSET_Msk)) == 0U) {
-    SCB->SCR &= ~SCB_SCR_SLEEPDEEP_Msk;
-    __DSB();
-    uint32_t started = htim2.Instance->CNT;
-    __WFI();
-    sleep_ticks += (uint32_t)(htim2.Instance->CNT - started);
-  }
-  __set_PRIMASK(primask);
+  HAL_PWR_EnterSLEEPMode(PWR_MAINREGULATOR_ON, PWR_SLEEPENTRY_WFI);
 }
 
-PowerSnapshot power_snapshot(void) {
-  uint32_t primask = __get_PRIMASK();
-  __disable_irq();
-  PowerSnapshot result = {htim2.Instance->CNT, sleep_ticks};
-  __set_PRIMASK(primask);
-  return result;
-}
+PowerEstimate power_estimate(uint32_t acquisition_ms, uint32_t processing_cycles,
+                             uint32_t sleep_ms, uint32_t clock_hz) {
+  PowerEstimate estimate = {0};
+  if (clock_hz == 0U) return estimate;
 
-PowerMeasurement power_measure(PowerSnapshot start, PowerSnapshot end, uint32_t core_hz) {
-  uint64_t total = (uint32_t)(end.timer - start.timer);
-  uint64_t asleep = end.sleep_ticks - start.sleep_ticks;
-  if (asleep > total) asleep = total;
-  uint32_t timer_hz = power_timer_hz();
-  PowerMeasurement result = {0};
-  if (timer_hz == 0U) return result;
-  result.active_us = (uint32_t)((total - asleep) * 1000000U / timer_hz);
-  result.sleep_us = (uint32_t)(asleep * 1000000U / timer_hz);
-  result.active_energy_nj = (uint32_t)((uint64_t)result.active_us * core_hz / 2000000U);
-  result.sleep_energy_nj = (uint32_t)((uint64_t)result.sleep_us * 15U / 1000U);
-  return result;
+  float clock_mhz = clock_hz / 1000000.0f;
+  float processing_ms = processing_cycles * 1000.0f / clock_hz;
+  float active_power_mw = 0.5f * clock_mhz;
+  float sleep_power_mw = 0.015f;
+
+  estimate.active_ms = acquisition_ms + processing_ms;
+  estimate.sleep_ms = sleep_ms;
+  estimate.active_energy_uj = active_power_mw * estimate.active_ms;
+  estimate.sleep_energy_uj = sleep_power_mw * estimate.sleep_ms;
+  estimate.total_energy_uj = estimate.active_energy_uj + estimate.sleep_energy_uj;
+  return estimate;
 }

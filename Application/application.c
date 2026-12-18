@@ -636,17 +636,19 @@ static void print_imu_report(const ImuReport *report) {
            (unsigned long)((uint64_t)report->mean_cycles * 1000000000U / report->core_hz),
            (unsigned long)((uint64_t)report->mean_cycles * 500U));
   } else printf("IMU profiling unavailable: cycle counter did not advance.\r\n");
-  uint32_t energy = report->power.active_energy_nj + report->power.sleep_energy_nj;
-  printf("IMU CPU: active=%lu us, WFI sleep=%lu us; model energy: active=%lu nJ, sleep=%lu nJ, total=%lu nJ%s\r\n",
-         (unsigned long)report->power.active_us, (unsigned long)report->power.sleep_us,
-         (unsigned long)report->power.active_energy_nj, (unsigned long)report->power.sleep_energy_nj,
-         (unsigned long)energy, report->experiment_active ? " (includes neuron experiment)" : "");
   if (report->profiling_available && !report->experiment_active) {
-    uint32_t remove_b = (report->mean_cycles + 1U) / 2U;
-    uint32_t remove_a = (report->peak_cycles + 1U) / 2U;
-    printf("IMU cycle estimate, shared overhead: A only=%lu nJ; B only=%lu nJ\r\n",
-           (unsigned long)(energy > remove_b ? energy - remove_b : 0U),
-           (unsigned long)(energy > remove_a ? energy - remove_a : 0U));
+    printf("IMU energy model: acquisition + one algorithm + %lu ms nominal sleep.\r\n",
+           (unsigned long)IMU_PAUSE_MS);
+    printf("IMU A estimate: active=%lu nJ, sleep=%lu nJ, total=%lu nJ\r\n",
+           (unsigned long)lroundf(report->power_a.active_energy_uj * 1000.0f),
+           (unsigned long)lroundf(report->power_a.sleep_energy_uj * 1000.0f),
+           (unsigned long)lroundf(report->power_a.total_energy_uj * 1000.0f));
+    printf("IMU B estimate: active=%lu nJ, sleep=%lu nJ, total=%lu nJ\r\n",
+           (unsigned long)lroundf(report->power_b.active_energy_uj * 1000.0f),
+           (unsigned long)lroundf(report->power_b.sleep_energy_uj * 1000.0f),
+           (unsigned long)lroundf(report->power_b.total_energy_uj * 1000.0f));
+  } else if (report->experiment_active) {
+    printf("IMU energy comparison skipped during neuron experiment activity.\r\n");
   }
 }
 

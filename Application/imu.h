@@ -50,7 +50,8 @@ typedef struct {
   bool initialized;
   bool profiling_available;
   bool experiment_active;
-  PowerMeasurement power;
+  PowerEstimate power_a;
+  PowerEstimate power_b;
 } ImuReport;
 
 int imu_task_setup(TaskHandle_t application);

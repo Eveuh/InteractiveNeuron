@@ -4,19 +4,14 @@
 #include <stdint.h>
 
 typedef struct {
-  uint32_t timer;
-  uint64_t sleep_ticks;
-} PowerSnapshot;
+  float active_ms;
+  float sleep_ms;
+  float active_energy_uj;
+  float sleep_energy_uj;
+  float total_energy_uj;
+} PowerEstimate;
 
-typedef struct {
-  uint32_t active_us;
-  uint32_t sleep_us;
-  uint32_t active_energy_nj;
-  uint32_t sleep_energy_nj;
-} PowerMeasurement;
-
-PowerSnapshot power_snapshot(void);
-PowerMeasurement power_measure(PowerSnapshot start, PowerSnapshot end, uint32_t core_hz);
-uint32_t power_timer_hz(void);
+PowerEstimate power_estimate(uint32_t acquisition_ms, uint32_t processing_cycles,
+                             uint32_t sleep_ms, uint32_t clock_hz);
 
 #endif
