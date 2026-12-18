@@ -6,6 +6,8 @@
 
 #include "imu.h"
 #include "main.h"
+#include "motion.h"
+#include "queue.h"
 #include <stdio.h>
 
 #include "lsm6dsv16bx.h"
@@ -115,4 +117,141 @@ bool imu_init(void) {
     return false;
   }
   return true;
+}
+
+ImuReadResult imu_poll_sample(struct imu_sample *sample) {
+  if (sample == NULL) return IMU_READ_ERROR;
+  struct lsm6dsv16bx_fifo_status fifo_status;
+  if (lsm6dsv16bx_fifo_get_status(&h, &fifo_status) != E_LSM6DSV16BX_SUCCESS) return IMU_READ_ERROR;
+  if (fifo_status.fifo_overflowing || fifo_status.fifo_overflow_latched) return IMU_READ_ERROR;
+  if (fifo_status.fifo_fill == 0U) return IMU_READ_EMPTY;
+  struct lsm6dsv16bx_sample buf;
+  if (lsm6dsv16bx_fifo_read(&h, &buf) != E_LSM6DSV16BX_SUCCESS) return IMU_READ_ERROR;
+  if (buf.tag != LSM6DSV16BX_TAG_SENSOR_XL_NC) return IMU_READ_ERROR;
+  sample->acc_x = buf.x;
+  sample->acc_y = buf.y;
+  sample->acc_z = buf.z;
+  return IMU_READ_READY;
+}
+
+bool imu_read_sample(struct imu_sample *sample) { return imu_poll_sample(sample) == IMU_READ_READY; }
+
+bool imu_flush(void) { return lsm6dsv16bx_fifo_flush(&h) == E_LSM6DSV16BX_SUCCESS; }
+
+#define IMU_STACK_SIZE 384U
+
+static StaticTask_t imu_tcb;
+static StackType_t imu_stack[IMU_STACK_SIZE];
+static StaticQueue_t report_queue_control;
+static uint8_t report_queue_storage[sizeof(ImuReport)];
+static QueueHandle_t report_queue;
+static TaskHandle_t application_task;
+static struct imu_sample imu_trace[IMU_SAMPLE_COUNT];
+static uint32_t changes[IMU_SAMPLE_COUNT - 1U];
+static volatile uint32_t experiments_started;
+static volatile bool experiment_running;
+
+static bool imu_record_window(ImuReport *report) {
+  if (!imu_flush()) return false;
+
+  TickType_t started = xTaskGetTickCount();
+  while (report->count < IMU_SAMPLE_COUNT &&
+         (TickType_t)(xTaskGetTickCount() - started) < pdMS_TO_TICKS(2200)) {
+    ImuReadResult result = imu_poll_sample(&imu_trace[report->count]);
+    if (result == IMU_READ_READY) {
+      report->count++;
+    } else if (result == IMU_READ_ERROR) {
+      break;
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(5));
+    }
+  }
+  report->acquisition_ms = (xTaskGetTickCount() - started) * portTICK_PERIOD_MS;
+  return report->count == IMU_SAMPLE_COUNT;
+}
+
+static void imu_process_window(ImuReport *report) {
+  motion_changes(imu_trace, IMU_SAMPLE_COUNT, changes);
+
+  taskENTER_CRITICAL();
+  uint32_t start = DWT->CYCCNT;
+  report->peak = motion_peak(changes, IMU_SAMPLE_COUNT - 1U);
+  uint32_t stop = DWT->CYCCNT;
+  taskEXIT_CRITICAL();
+  report->peak_cycles = stop - start;
+
+  taskENTER_CRITICAL();
+  start = DWT->CYCCNT;
+  report->mean = motion_mean(changes, IMU_SAMPLE_COUNT - 1U);
+  stop = DWT->CYCCNT;
+  taskEXIT_CRITICAL();
+  report->mean_cycles = stop - start;
+
+  report->profiling_available = report->peak_cycles > 0U && report->mean_cycles > 0U;
+}
+
+static void imu_task_entry(void *args) {
+  (void)args;
+  if (!imu_init()) {
+    ImuReport error_report = {0};
+    xQueueOverwrite(report_queue, &error_report);
+    xTaskNotifyGive(application_task);
+    for (;;) vTaskSuspend(NULL);
+  }
+
+  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+  DWT->CYCCNT = 0U;
+  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+  vTaskDelay(pdMS_TO_TICKS(100));
+  uint32_t window_number = 0U;
+
+  while (1) {
+    ImuReport report = {0};
+    report.initialized = true;
+    report.core_hz = SystemCoreClock;
+    report.sequence = ++window_number;
+    PowerSnapshot cycle_start = power_snapshot();
+    uint32_t experiments_before = experiments_started;
+    bool experiment_was_running = experiment_running;
+
+    report.valid = imu_record_window(&report);
+    if (report.valid) {
+      imu_process_window(&report);
+      bool peak_detected = report.peak >= IMU_PEAK_THRESHOLD;
+      bool mean_detected = report.mean >= IMU_MEAN_THRESHOLD;
+      if (peak_detected || mean_detected) xTaskNotifyGive(application_task);
+    } else {
+      xTaskNotifyGive(application_task);
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(IMU_PAUSE_MS));
+    report.power = power_measure(cycle_start, power_snapshot(), report.core_hz);
+    report.experiment_active = experiment_was_running || experiment_running ||
+                               experiments_started != experiments_before;
+    xQueueOverwrite(report_queue, &report);
+  }
+}
+
+int imu_task_setup(TaskHandle_t application) {
+  if (application == NULL) return 1;
+  application_task = application;
+  report_queue = xQueueCreateStatic(1U, sizeof(ImuReport), report_queue_storage, &report_queue_control);
+  if (report_queue == NULL) return 1;
+
+  TaskHandle_t imu_task = xTaskCreateStatic(imu_task_entry, "imu", IMU_STACK_SIZE,
+                                           NULL, 3U, imu_stack, &imu_tcb);
+  if (imu_task == NULL) return 1;
+  return 0;
+}
+
+bool imu_task_get_report(ImuReport *report) {
+  if (report == NULL) return false;
+  return xQueueReceive(report_queue, report, 0U) == pdPASS;
+}
+
+void imu_task_experiment(bool active) {
+  taskENTER_CRITICAL();
+  if (active) experiments_started++;
+  experiment_running = active;
+  taskEXIT_CRITICAL();
 }

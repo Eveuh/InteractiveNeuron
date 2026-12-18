@@ -609,15 +609,67 @@ static void run_synaptic_test(uint8_t inputs) {
   print_voltage_trace(0.0f);
 }
 
+static void print_imu_report(const ImuReport *report) {
+  if (!report->initialized) {
+    printf("IMU initialization failed; neuron controls remain available.\r\n");
+    return;
+  }
+  printf("IMU #%lu: %lu/%lu samples, %lu Hz, acquisition=%lu ms, pause=%lu ms, clock=%lu Hz\r\n",
+         (unsigned long)report->sequence, (unsigned long)report->count, (unsigned long)IMU_SAMPLE_COUNT,
+         (unsigned long)IMU_SAMPLE_RATE_HZ, (unsigned long)report->acquisition_ms,
+         (unsigned long)IMU_PAUSE_MS, (unsigned long)report->core_hz);
+  if (!report->valid) {
+    printf("IMU window rejected: SPI/FIFO error, overflow, unexpected data or acquisition timeout.\r\n");
+    return;
+  }
+  printf("IMU motion: A peak=%lu/%lu -> %s; B mean=%lu/%lu -> %s (raw-count changes)\r\n",
+         (unsigned long)report->peak, (unsigned long)IMU_PEAK_THRESHOLD,
+         report->peak >= IMU_PEAK_THRESHOLD ? "MOVING" : "STILL",
+         (unsigned long)report->mean, (unsigned long)IMU_MEAN_THRESHOLD,
+         report->mean >= IMU_MEAN_THRESHOLD ? "MOVING" : "STILL");
+  if (report->profiling_available && report->core_hz != 0U) {
+    printf("IMU A: %lu cycles, %lu ns, %lu pJ; B: %lu cycles, %lu ns, %lu pJ\r\n",
+           (unsigned long)report->peak_cycles,
+           (unsigned long)((uint64_t)report->peak_cycles * 1000000000U / report->core_hz),
+           (unsigned long)((uint64_t)report->peak_cycles * 500U),
+           (unsigned long)report->mean_cycles,
+           (unsigned long)((uint64_t)report->mean_cycles * 1000000000U / report->core_hz),
+           (unsigned long)((uint64_t)report->mean_cycles * 500U));
+  } else printf("IMU profiling unavailable: cycle counter did not advance.\r\n");
+  uint32_t energy = report->power.active_energy_nj + report->power.sleep_energy_nj;
+  printf("IMU CPU: active=%lu us, WFI sleep=%lu us; model energy: active=%lu nJ, sleep=%lu nJ, total=%lu nJ%s\r\n",
+         (unsigned long)report->power.active_us, (unsigned long)report->power.sleep_us,
+         (unsigned long)report->power.active_energy_nj, (unsigned long)report->power.sleep_energy_nj,
+         (unsigned long)energy, report->experiment_active ? " (includes neuron experiment)" : "");
+  if (report->profiling_available && !report->experiment_active) {
+    uint32_t remove_b = (report->mean_cycles + 1U) / 2U;
+    uint32_t remove_a = (report->peak_cycles + 1U) / 2U;
+    printf("IMU cycle estimate, shared overhead: A only=%lu nJ; B only=%lu nJ\r\n",
+           (unsigned long)(energy > remove_b ? energy - remove_b : 0U),
+           (unsigned long)(energy > remove_a ? energy - remove_a : 0U));
+  }
+}
+
+static bool any_button_pressed(void) {
+  return HAL_GPIO_ReadPin(BTN_ENTER_GPIO_Port, BTN_ENTER_Pin) == GPIO_PIN_RESET ||
+         HAL_GPIO_ReadPin(BTN_UP_GPIO_Port, BTN_UP_Pin) == GPIO_PIN_RESET ||
+         HAL_GPIO_ReadPin(BTN_DWN_GPIO_Port, BTN_DWN_Pin) == GPIO_PIN_RESET ||
+         HAL_GPIO_ReadPin(BTN_L_GPIO_Port, BTN_L_Pin) == GPIO_PIN_RESET ||
+         HAL_GPIO_ReadPin(BTN_R_GPIO_Port, BTN_R_Pin) == GPIO_PIN_RESET;
+}
+
+static void wait_for_activity(void) {
+  leds_experiment_reset();
+  printf("Idle: move the board to wake, or press a button. Motion checks use 2 s windows with 2 s pauses.\r\n");
+  while (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50)) == 0U &&
+         !any_button_pressed() && touch_read_levels() == 0U) {
+  }
+  printf("Activity detected: controls awake.\r\n");
+}
+
 void task1_entry(void *args) {
   UNUSED(args);
   tband_freertos_scheduler_started();
-  imu_check_connection();
-  if (imu_init()) {
-    printf("IMU initialization OK\r\n");
-  } else {
-    printf("IMU initialization failed\r\n");
-  }
   leds_init();
   touch_init();
   MenuState menu;
@@ -632,8 +684,30 @@ void task1_entry(void *args) {
   GPIO_PinState previous_down = HAL_GPIO_ReadPin(BTN_DWN_GPIO_Port, BTN_DWN_Pin);
   GPIO_PinState previous_right = HAL_GPIO_ReadPin(BTN_R_GPIO_Port, BTN_R_Pin);
   GPIO_PinState previous_left = HAL_GPIO_ReadPin(BTN_L_GPIO_Port, BTN_L_Pin);
+  TickType_t last_activity = xTaskGetTickCount();
+  bool imu_ready = false;
   while (1) {
+    ImuReport imu_report;
+    if (imu_task_get_report(&imu_report)) {
+      imu_ready = imu_report.initialized && imu_report.valid;
+      print_imu_report(&imu_report);
+    }
+    if (ulTaskNotifyTake(pdTRUE, 0U) != 0U) last_activity = xTaskGetTickCount();
+    if (imu_ready && menu.screen == SHOW_SELECTION &&
+        (TickType_t)(xTaskGetTickCount() - last_activity) >= pdMS_TO_TICKS(IMU_IDLE_MS)) {
+      wait_for_activity();
+      last_activity = xTaskGetTickCount();
+      previous_enter = HAL_GPIO_ReadPin(BTN_ENTER_GPIO_Port, BTN_ENTER_Pin);
+      previous_up = HAL_GPIO_ReadPin(BTN_UP_GPIO_Port, BTN_UP_Pin);
+      previous_down = HAL_GPIO_ReadPin(BTN_DWN_GPIO_Port, BTN_DWN_Pin);
+      previous_right = HAL_GPIO_ReadPin(BTN_R_GPIO_Port, BTN_R_Pin);
+      previous_left = HAL_GPIO_ReadPin(BTN_L_GPIO_Port, BTN_L_Pin);
+      previous_touch = touch_read_levels();
+      menu_print(&menu);
+      continue;
+    }
     uint8_t current_touch = touch_read_levels();
+    if (current_touch != 0U || any_button_pressed()) last_activity = xTaskGetTickCount();
     uint8_t pressed = touch_new_presses(current_touch, previous_touch);
     if (pressed & TOUCH_E1_MASK) {
       printf("E1 pressed\r\n");
@@ -651,6 +725,7 @@ void task1_entry(void *args) {
     if ((TickType_t)(now - last_potentiometer) >= pdMS_TO_TICKS(100)) {
       last_potentiometer = now;
       if (update_potentiometer(&menu) && menu.screen == SHOW_SELECTION) {
+        last_activity = xTaskGetTickCount();
         menu_print(&menu);
       }
     }
@@ -678,10 +753,13 @@ void task1_entry(void *args) {
     bool left_pressed = previous_left == GPIO_PIN_SET && current_left == GPIO_PIN_RESET;
     bool synaptic_current_clamp = menu.running_modes.clamp == CURRENT_CLAMP && menu.running_modes.stimulus == SYNAPTIC;
     if (menu.screen == SHOW_SELECTION && (right_pressed || (left_pressed && synaptic_current_clamp))) {
+      imu_task_experiment(true);
       if (right_pressed)
         run_selected_experiment(&menu);
       else
         run_synaptic_validation();
+      imu_task_experiment(false);
+      last_activity = xTaskGetTickCount();
       menu_print(&menu);
       previous_enter = HAL_GPIO_ReadPin(BTN_ENTER_GPIO_Port, BTN_ENTER_Pin);
       previous_up = HAL_GPIO_ReadPin(BTN_UP_GPIO_Port, BTN_UP_Pin);
@@ -721,6 +799,7 @@ int app_main(void) {
 
   // Check for error:
   if (task1 == 0) return 1;
+  if (imu_task_setup(task1) != 0) return 1;
 
   // Start the FreeRTOS scheduler to allow tasks to run:
   vTaskStartScheduler(); // never returns

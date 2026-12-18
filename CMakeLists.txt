@@ -74,6 +74,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Application/synapse.c
     Application/live_stream.c
     Application/imu.c
+    Application/motion.c
+    Application/power.c
 
     # Add user sources here
     Drivers/lsm6dsv16bx/src/lsm6dsv16bx.c
