@@ -49,16 +49,25 @@ The application does not send commands to the board; its current firmware has no
 
 **Save CSV** exports the selected trace. **Save UART log** preserves all bytes received since this viewer was opened or a log was loaded. **Open log / CSV** loads saved results while disconnected. CSV alone contains the trace, whereas a UART log also contains experiment settings. The viewer retains the latest 24 runs, at most 2000 rows per live run, the latest 6000 console lines, and at most 32 MiB of raw UART data per session. The complete raw log can be saved separately from the retained live CSV window.
 
+## IMU comparison
+
+The third tab displays the latest IMU report received from the STM32: sample count/rate, real acquisition time, clock, A/B calculated changes, decisions, cycles, processing time, processing energy, and active/nominal-sleep/total cycle energy estimates. Threshold settings appear once above the table, using the received values. The calculated change is the maximum (A) or integer mean (B) of the summed absolute X/Y/Z differences between consecutive raw sensor samples. Bar charts compare processing time and processing energy. Missing values are shown as dashes, and each new window clears the previous measurements.
+
+With `IMU_DEBUG = 0`, the tab shows movement status only. Set `IMU_DEBUG = 1` in `Application/imu.h`, rebuild and upload to receive detailed comparisons. This uses the existing firmware messages; the viewer does not run the detectors or estimate unseen measurements. It only converts transmitted ns/pJ/nJ to µs/µJ for display. Initialization/acquisition failures and unavailable or excluded energy results are shown explicitly.
+
+The same tab works with saved UART logs through **Open log / CSV**. Use **Save UART log** to retain all reports for later analysis; the existing **Save CSV** button exports neuron traces. Energy values use the assignment assumptions and nominal pause duration; they are not measured electrical consumption. Reports arrive outside neuron experiments, and idle controls can pause their UART display until activity resumes.
+
 ## Files and checks
 
 - `neuron_viewer.py`: Qt interface, plotting, background UART reader and replay.
 - `uart_protocol.py`: UART line framing and recorded-trace parsing, independent of Qt.
 - `test_uart_protocol.py`: tests for all four formats, fragmented reception, units, metadata, corrupt rows and CSV round trips.
 - `test_viewer.py`: offline GUI and virtual serial-port checks; does not open the NUCLEO port.
+- `test_imu_viewer.py`: IMU message parsing, unit conversions, partial/error reports and the third tab.
 
 ```sh
 ./.venv-viewer/bin/python -m unittest test_uart_protocol -v
-QT_QPA_PLATFORM=offscreen ./.venv-viewer/bin/python -m unittest test_viewer -v
+QT_QPA_PLATFORM=offscreen ./.venv-viewer/bin/python -m unittest test_viewer test_imu_viewer -v
 ```
 
 Dependencies: [PyQt6](https://www.riverbankcomputing.com/software/pyqt/), [PyQtGraph](https://pyqtgraph.readthedocs.io/en/latest/), [pySerial](https://pyserial.readthedocs.io/en/latest/). They are installed only in `.venv-viewer`.

@@ -9,7 +9,7 @@ import serial
 from serial.tools import list_ports
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from uart_protocol import LineBuffer, UARTParser, read_log
+from uart_protocol import IMUParser, LineBuffer, UARTParser, read_log
 
 
 COLORS = {'J_cmd': '#efc86b', 'J_Na': '#ff8a80', 'J_K': '#71b7ff', 'J_L': '#adb8ce',
@@ -124,6 +124,7 @@ class Viewer(QtWidgets.QMainWindow):
         available = QtWidgets.QApplication.primaryScreen().availableGeometry()
         self.resize(min(1480, available.width() - 40), min(980, available.height() - 60))
         self.parser = UARTParser()
+        self.imu_parser = IMUParser()
         self.framer = LineBuffer()
         self.worker = None
         self.selected = None
@@ -255,7 +256,117 @@ class Viewer(QtWidgets.QMainWindow):
         self.console.setLineWrapMode(QtWidgets.QPlainTextEdit.LineWrapMode.NoWrap)
         self.console.setFont(QtGui.QFont('Menlo', 11))
         self.tabs.addTab(self.console, 'UART console')
+        self.build_imu_tab()
         split.setSizes([430, 1050])
+
+    def build_imu_tab(self):
+        content = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(content)
+        title = QtWidgets.QLabel('IMU algorithm comparison')
+        title.setStyleSheet('font-size: 18px; font-weight: bold;')
+        layout.addWidget(title)
+        self.imu_status = QtWidgets.QLabel()
+        self.imu_status.setWordWrap(True)
+        layout.addWidget(self.imu_status)
+        self.imu_metadata = QtWidgets.QLabel()
+        self.imu_metadata.setWordWrap(True)
+        layout.addWidget(self.imu_metadata)
+        self.imu_thresholds = QtWidgets.QLabel()
+        self.imu_thresholds.setWordWrap(True)
+        layout.addWidget(self.imu_thresholds)
+        self.imu_hint = QtWidgets.QLabel('For detailed results, set IMU_DEBUG = 1 in imu.h, rebuild and upload. '
+                                       'Short MOVING/STILL messages contain no timing or energy measurements.')
+        self.imu_hint.setWordWrap(True)
+        layout.addWidget(self.imu_hint)
+        rows = ['Calculated change · raw counts', 'Decision', 'Processing cycles',
+                'Processing time · µs', 'Processing energy · µJ', 'Active-phase estimate · µJ',
+                'Nominal sleep estimate · µJ', 'Total cycle estimate · µJ']
+        self.imu_table = QtWidgets.QTableWidget(len(rows), 3)
+        self.imu_table.setHorizontalHeaderLabels(['Measurement', 'A · Peak change', 'B · Mean change'])
+        self.imu_table.verticalHeader().hide()
+        self.imu_table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
+        self.imu_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.imu_table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.NoSelection)
+        self.imu_table.setMinimumHeight(300)
+        for row, name in enumerate(rows):
+            self.imu_table.setItem(row, 0, QtWidgets.QTableWidgetItem(name))
+        layout.addWidget(self.imu_table)
+        charts = QtWidgets.QHBoxLayout()
+        self.imu_time_plot = pg.PlotWidget(title='Processing time')
+        self.imu_energy_plot = pg.PlotWidget(title='Processing energy')
+        for plot, label in ((self.imu_time_plot, 'Time · µs'), (self.imu_energy_plot, 'Energy · µJ')):
+            plot.setLabel('left', label)
+            plot.setLabel('bottom', 'Algorithm')
+            plot.getAxis('left').enableAutoSIPrefix(False)
+            plot.getAxis('bottom').setTicks([[(1, 'A · Peak'), (2, 'B · Mean')]])
+            plot.setXRange(0.4, 2.6, padding=0)
+            plot.showGrid(y=True, alpha=0.15)
+            plot.setMinimumHeight(190)
+            plot.setMaximumHeight(250)
+            charts.addWidget(plot)
+        layout.addLayout(charts)
+        self.imu_energy_note = QtWidgets.QLabel()
+        self.imu_energy_note.setWordWrap(True)
+        layout.addWidget(self.imu_energy_note)
+        assumptions = QtWidgets.QLabel('Energy is estimated, not measured electrically. Assumptions: '
+            '0.5 mW/MHz active and 15 µW sleep; the configured pause is treated as nominal sleep. '
+            'Shared preprocessing, UART and interrupt overheads are not separately measured. '
+            'The charts isolate processing costs; the table also includes acquisition and nominal sleep.')
+        assumptions.setWordWrap(True)
+        layout.addWidget(assumptions)
+        layout.addStretch()
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scroll.setWidget(content)
+        self.tabs.addTab(scroll, 'IMU comparison')
+        self.update_imu_tab()
+
+    def update_imu_tab(self):
+        window = self.imu_parser.latest
+        self.imu_status.setText(self.imu_parser.status)
+        self.imu_hint.setVisible(window is None)
+        self.imu_metadata.setText('Measurements come from the STM32 UART.' if window is None else
+            f'Window #{window.number} · {window.samples}/{window.expected} samples · {window.rate_hz} Hz · '
+            f'acquisition {window.acquisition_ms} ms · pause {window.pause_ms} ms · '
+            f'clock {window.clock_hz / 1000000:g} MHz · real acquisition time')
+        self.imu_energy_note.setText(window.energy_note if window is not None else 'Detailed measurements unavailable.')
+        algorithms = (window.a, window.b) if window is not None else (None, None)
+        thresholds = ['—' if algorithm is None or algorithm.threshold is None else f'{algorithm.threshold:,}'
+                      for algorithm in algorithms]
+        self.imu_thresholds.setText(f'Threshold settings · A: {thresholds[0]} · B: {thresholds[1]} · raw-count change')
+        self.imu_thresholds.setVisible(any(value != '—' for value in thresholds))
+        for column, algorithm in enumerate(algorithms, 1):
+            values = ['—'] * 8
+            if algorithm is not None:
+                for row, attr in ((0, 'feature'), (2, 'cycles')):
+                    value = getattr(algorithm, attr)
+                    if value is not None:
+                        values[row] = f'{value:,}'
+                values[1] = algorithm.decision
+                if algorithm.time_ns is not None:
+                    values[3] = f'{algorithm.time_ns / 1000:.3f}'
+                if algorithm.processing_energy_pj is not None:
+                    values[4] = f'{algorithm.processing_energy_pj / 1000000:.6f}'.rstrip('0').rstrip('.')
+                for row, attr in ((5, 'active_energy_nj'), (6, 'sleep_energy_nj'), (7, 'total_energy_nj')):
+                    value = getattr(algorithm, attr)
+                    if value is not None:
+                        values[row] = f'{value / 1000:,.3f}'
+            for row, value in enumerate(values):
+                item = QtWidgets.QTableWidgetItem(value)
+                item.setTextAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+                self.imu_table.setItem(row, column, item)
+        for plot, attr, scale in ((self.imu_time_plot, 'time_ns', 1000),
+                                  (self.imu_energy_plot, 'processing_energy_pj', 1000000)):
+            plot.clear()
+            heights = []
+            for x, algorithm, color in zip((1, 2), algorithms, ('#5fdec1', '#83baff')):
+                value = None if algorithm is None else getattr(algorithm, attr)
+                if value is not None:
+                    height = value / scale
+                    heights.append(height)
+                    plot.addItem(pg.BarGraphItem(x=[x], height=[height], width=0.55, brush=color, pen=None))
+            plot.setYRange(0, max(heights) * 1.2 if heights and max(heights) > 0 else 1, padding=0)
 
     @staticmethod
     def button(layout, text, callback):
@@ -293,6 +404,8 @@ class Viewer(QtWidgets.QMainWindow):
             self.status.setText('No serial port found. Plug in the NUCLEO and refresh.')
             return
         self.parser.finish()
+        self.imu_parser = IMUParser()
+        self.update_imu_tab()
         self.framer = LineBuffer()
         self.worker = SerialReader(port)
         self.worker.received.connect(self.receive)
@@ -337,8 +450,12 @@ class Viewer(QtWidgets.QMainWindow):
             return
         if lines:
             self.console.appendPlainText('\n'.join(lines))
+        imu_changed = False
         for line in lines:
             self.parser.consume(line)
+            imu_changed = self.imu_parser.consume(line) or imu_changed
+        if imu_changed:
+            self.update_imu_tab()
         self.last_data = time.monotonic()
         self.dirty = True
         self.status.setText(self.parser.status)
@@ -498,6 +615,12 @@ class Viewer(QtWidgets.QMainWindow):
             self.status.setText('Disconnect UART before opening a saved recording.')
             return
         self.parser = read_log(text)
+        self.imu_parser = IMUParser()
+        for line in text.splitlines():
+            self.imu_parser.consume(line)
+        self.update_imu_tab()
+        if self.imu_parser.latest is not None and not self.parser.runs:
+            self.tabs.setCurrentIndex(2)
         self.framer = LineBuffer()
         self.raw_chunks = [text.encode('utf-8')]
         self.raw_size = len(self.raw_chunks[0])

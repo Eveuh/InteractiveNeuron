@@ -7,8 +7,8 @@
 #define IMU_H
 
 #include "FreeRTOS.h"
-#include "task.h"
 #include "power.h"
+#include "task.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -30,11 +30,11 @@ bool imu_read_sample(struct imu_sample *sample);
 ImuReadResult imu_poll_sample(struct imu_sample *sample);
 bool imu_flush(void);
 
-#define IMU_DEBUG 0
+#define IMU_DEBUG          1
 #define IMU_SAMPLE_RATE_HZ 30U
-#define IMU_SAMPLE_COUNT 60U
-#define IMU_PAUSE_MS 2000U
-#define IMU_IDLE_MS 15000U
+#define IMU_SAMPLE_COUNT   60U
+#define IMU_PAUSE_MS       2000U
+#define IMU_IDLE_MS        15000U
 #define IMU_PEAK_THRESHOLD 1200U
 #define IMU_MEAN_THRESHOLD 120U
 

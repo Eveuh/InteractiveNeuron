@@ -16,24 +16,20 @@ static lsm6dsv16bx_err_t read_regs(uint8_t reg_adr, uint32_t n, uint8_t *buf);
 static lsm6dsv16bx_err_t write_regs(uint8_t reg_adr, uint32_t n, const uint8_t *buf);
 
 bool imu_check_connection(void) {
-
   uint8_t buf = 0;
   printf("Reading IMU Sensor WHOAMI Register...\r\n");
   HAL_GPIO_WritePin(IMU_CS_GPIO_Port, IMU_CS_Pin, GPIO_PIN_SET);
   HAL_Delay(10);
-
   if (read_regs(0x0FU, 1U, &buf) != E_LSM6DSV16BX_SUCCESS) {
     printf("IMU SPI read failed.\r\n");
     return false;
   }
 
   printf("Expected WHOAMI value: 0x71, Actual WHOAMI value: 0x%02X\r\n", buf);
-
   if (buf != 0x71) {
     printf("WHOAMI Value Wrong!\r\n");
     return false;
   }
-
   return true;
 }
 
@@ -135,7 +131,6 @@ ImuReadResult imu_poll_sample(struct imu_sample *sample) {
 }
 
 bool imu_read_sample(struct imu_sample *sample) { return imu_poll_sample(sample) == IMU_READ_READY; }
-
 bool imu_flush(void) { return lsm6dsv16bx_fifo_flush(&h) == E_LSM6DSV16BX_SUCCESS; }
 
 #define IMU_STACK_SIZE 384U
@@ -155,8 +150,7 @@ static bool imu_record_window(ImuReport *report) {
   if (!imu_flush()) return false;
 
   TickType_t started = xTaskGetTickCount();
-  while (report->count < IMU_SAMPLE_COUNT &&
-         (TickType_t)(xTaskGetTickCount() - started) < pdMS_TO_TICKS(2200)) {
+  while (report->count < IMU_SAMPLE_COUNT && (TickType_t)(xTaskGetTickCount() - started) < pdMS_TO_TICKS(2200)) {
     ImuReadResult result = imu_poll_sample(&imu_trace[report->count]);
     if (result == IMU_READ_READY) {
       report->count++;
@@ -172,21 +166,18 @@ static bool imu_record_window(ImuReport *report) {
 
 static void imu_process_window(ImuReport *report) {
   motion_changes(imu_trace, IMU_SAMPLE_COUNT, changes);
-
   taskENTER_CRITICAL();
   uint32_t start = DWT->CYCCNT;
   report->peak = motion_peak(changes, IMU_SAMPLE_COUNT - 1U);
   uint32_t stop = DWT->CYCCNT;
   taskEXIT_CRITICAL();
   report->peak_cycles = stop - start;
-
   taskENTER_CRITICAL();
   start = DWT->CYCCNT;
   report->mean = motion_mean(changes, IMU_SAMPLE_COUNT - 1U);
   stop = DWT->CYCCNT;
   taskEXIT_CRITICAL();
   report->mean_cycles = stop - start;
-
   report->profiling_available = report->peak_cycles > 0U && report->mean_cycles > 0U;
 }
 
@@ -196,7 +187,8 @@ static void imu_task_entry(void *args) {
     ImuReport error_report = {0};
     xQueueOverwrite(report_queue, &error_report);
     xTaskNotifyGive(application_task);
-    for (;;) vTaskSuspend(NULL);
+    for (;;)
+      vTaskSuspend(NULL);
   }
 
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
@@ -226,8 +218,8 @@ static void imu_task_entry(void *args) {
     vTaskDelay(pdMS_TO_TICKS(IMU_PAUSE_MS));
     report.power_a = power_estimate(report.acquisition_ms, report.peak_cycles, IMU_PAUSE_MS, report.core_hz);
     report.power_b = power_estimate(report.acquisition_ms, report.mean_cycles, IMU_PAUSE_MS, report.core_hz);
-    report.experiment_active = experiment_was_running || experiment_running ||
-                               experiments_started != experiments_before;
+    report.experiment_active =
+        experiment_was_running || experiment_running || experiments_started != experiments_before;
     xQueueOverwrite(report_queue, &report);
   }
 }
@@ -238,8 +230,7 @@ int imu_task_setup(TaskHandle_t application) {
   report_queue = xQueueCreateStatic(1U, sizeof(ImuReport), report_queue_storage, &report_queue_control);
   if (report_queue == NULL) return 1;
 
-  TaskHandle_t imu_task = xTaskCreateStatic(imu_task_entry, "imu", IMU_STACK_SIZE,
-                                           NULL, 3U, imu_stack, &imu_tcb);
+  TaskHandle_t imu_task = xTaskCreateStatic(imu_task_entry, "imu", IMU_STACK_SIZE, NULL, 3U, imu_stack, &imu_tcb);
   if (imu_task == NULL) return 1;
   return 0;
 }

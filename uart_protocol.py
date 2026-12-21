@@ -185,3 +185,113 @@ def read_log(text):
         parser.consume(line)
     parser.finish()
     return parser
+
+
+@dataclass
+class IMUAlgorithm:
+    feature: int | None = None
+    threshold: int | None = None
+    decision: str = '—'
+    cycles: int | None = None
+    time_ns: int | None = None
+    processing_energy_pj: int | None = None
+    active_energy_nj: int | None = None
+    sleep_energy_nj: int | None = None
+    total_energy_nj: int | None = None
+
+
+@dataclass
+class IMUWindow:
+    number: int
+    samples: int
+    expected: int
+    rate_hz: int
+    acquisition_ms: int
+    pause_ms: int
+    clock_hz: int
+    a: IMUAlgorithm = field(default_factory=IMUAlgorithm)
+    b: IMUAlgorithm = field(default_factory=IMUAlgorithm)
+    energy_note: str = 'Waiting for energy estimates from the STM32.'
+
+
+class IMUParser:
+    def __init__(self):
+        self.latest = None
+        self.status = 'Waiting for IMU data from the STM32.'
+
+    def consume(self, line):
+        line = line.strip()
+        if line in ('IMU: MOVING', 'IMU: STILL'):
+            self.latest = None
+            self.status = f'{line} · detailed measurements are not being sent.'
+            return True
+        if line.startswith(('IMU initialization failed', 'IMU window rejected:')):
+            self.latest = None
+            self.status = line
+            return True
+        if line.startswith('Idle:'):
+            self.status = ('Controls idle · last detailed measurements retained.' if self.latest is not None
+                           else 'Controls idle · waiting for movement or a button.')
+            return True
+        if line.startswith('Activity detected:'):
+            self.status = 'Controls awake · waiting for the next IMU report.'
+            return True
+        number = r'(\d{1,10})'
+        header = re.fullmatch(
+            rf'IMU #{number}: {number}/{number} samples, {number} Hz, '
+            rf'acquisition={number} ms, pause={number} ms, clock={number} Hz', line)
+        if header:
+            window = IMUWindow(*map(int, header.groups()))
+            if window.expected == 0 or window.samples > window.expected or window.rate_hz == 0 or window.clock_hz == 0:
+                self.latest = None
+                self.status = 'Invalid IMU recording header.'
+            else:
+                self.latest = window
+                self.status = f'Latest detailed recording: window #{window.number}.'
+            return True
+        if line.startswith('IMU #'):
+            self.latest = None
+            self.status = 'Invalid IMU recording header.'
+            return True
+        motion = re.fullmatch(
+            rf'IMU motion: A peak={number}/{number} -> (MOVING|STILL); '
+            rf'B mean={number}/{number} -> (MOVING|STILL) \(raw-count changes\)', line)
+        timing = re.fullmatch(
+            rf'IMU A: {number} cycles, {number} ns, {number} pJ; '
+            rf'B: {number} cycles, {number} ns, {number} pJ', line)
+        energy = re.fullmatch(rf'IMU ([AB]) estimate: active={number} nJ, sleep={number} nJ, total={number} nJ', line)
+        relevant = line.startswith(('IMU motion:', 'IMU A:', 'IMU energy model:', 'IMU A estimate:',
+                                    'IMU B estimate:', 'IMU profiling unavailable:', 'IMU energy comparison skipped'))
+        if not relevant:
+            return False
+        if self.latest is None:
+            self.status = 'Incomplete IMU report · waiting for a recording header.'
+            return True
+        window = self.latest
+        if motion:
+            values = motion.groups()
+            for algorithm, offset in ((window.a, 0), (window.b, 3)):
+                algorithm.feature = int(values[offset])
+                algorithm.threshold = int(values[offset + 1])
+                algorithm.decision = values[offset + 2]
+        elif timing:
+            values = tuple(map(int, timing.groups()))
+            for algorithm, offset in ((window.a, 0), (window.b, 3)):
+                algorithm.cycles, algorithm.time_ns, algorithm.processing_energy_pj = values[offset:offset + 3]
+        elif energy:
+            algorithm = window.a if energy[1] == 'A' else window.b
+            algorithm.active_energy_nj, algorithm.sleep_energy_nj, algorithm.total_energy_nj = map(int, energy.groups()[1:])
+        elif line.startswith('IMU energy model:'):
+            window.energy_note = line.removeprefix('IMU energy model:').strip()
+        elif line.startswith('IMU profiling unavailable:'):
+            for algorithm in (window.a, window.b):
+                algorithm.cycles = algorithm.time_ns = algorithm.processing_energy_pj = None
+                algorithm.active_energy_nj = algorithm.sleep_energy_nj = algorithm.total_energy_nj = None
+            window.energy_note = 'Profiling unavailable · energy comparison unavailable.'
+        elif line.startswith('IMU energy comparison skipped'):
+            for algorithm in (window.a, window.b):
+                algorithm.active_energy_nj = algorithm.sleep_energy_nj = algorithm.total_energy_nj = None
+            window.energy_note = 'Energy comparison excluded: neuron experiment overlapped this recording.'
+        else:
+            self.status = 'Malformed IMU message ignored.'
+        return True
