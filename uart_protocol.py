@@ -218,14 +218,28 @@ class IMUParser:
     def __init__(self):
         self.latest = None
         self.status = 'Waiting for IMU data from the STM32.'
+        self.pending_header = None
+
+    def start_window(self, values):
+        window = IMUWindow(*values)
+        self.pending_header = None
+        if window.expected == 0 or window.samples > window.expected or window.rate_hz == 0 or window.clock_hz == 0:
+            self.latest = None
+            self.status = 'Invalid IMU recording header.'
+        else:
+            self.latest = window
+            self.status = f'Latest detailed recording: window #{window.number}.'
+        return True
 
     def consume(self, line):
         line = line.strip()
         if line in ('IMU: MOVING', 'IMU: STILL'):
+            self.pending_header = None
             self.latest = None
             self.status = f'{line} · detailed measurements are not being sent.'
             return True
         if line.startswith(('IMU initialization failed', 'IMU window rejected:')):
+            self.pending_header = None
             self.latest = None
             self.status = line
             return True
@@ -237,19 +251,67 @@ class IMUParser:
             self.status = 'Controls awake · waiting for the next IMU report.'
             return True
         number = r'(\d{1,10})'
+        readable_header = re.fullmatch(
+            rf'IMU #{number} \| {number}/{number} samples at {number} Hz \| clock={number} Hz', line)
+        if readable_header:
+            self.latest = None
+            self.pending_header = tuple(map(int, readable_header.groups()))
+            self.status = f'Receiving IMU recording #{self.pending_header[0]}.'
+            return True
+        duration = re.fullmatch(rf'Acquisition: {number} ms \| Nominal pause: {number} ms', line)
+        if duration:
+            if self.pending_header is None:
+                self.latest = None
+                self.status = 'Incomplete IMU report · waiting for a recording header.'
+                return True
+            sequence, samples, expected, rate, clock = self.pending_header
+            acquisition, pause = map(int, duration.groups())
+            return self.start_window((sequence, samples, expected, rate, acquisition, pause, clock))
+        thresholds = re.fullmatch(rf'Thresholds \(raw counts\): A={number} \| B={number}', line)
+        cells = [cell.strip() for cell in line.strip('|').split('|')] if line.startswith('|') else []
+        table_fields = {
+            'Change (raw counts)': ('feature', 1),
+            'Cycles': ('cycles', 1),
+            'Time (us)': ('time_ns', 1000),
+            'Processing energy (uJ)': ('processing_energy_pj', 1000000),
+            'Active estimate (uJ)': ('active_energy_nj', 1000),
+            'Nominal sleep (uJ)': ('sleep_energy_nj', 1000),
+            'Total estimate (uJ)': ('total_energy_nj', 1000),
+        }
+        table_row = len(cells) == 3 and (cells[0] in table_fields or cells[0] == 'Decision')
+        if thresholds or table_row:
+            if self.latest is None:
+                self.status = 'Incomplete IMU report · waiting for a recording header.'
+                return True
+            if thresholds:
+                self.latest.a.threshold, self.latest.b.threshold = map(int, thresholds.groups())
+            elif cells[0] == 'Decision':
+                if cells[1] not in ('MOVING', 'STILL') or cells[2] not in ('MOVING', 'STILL'):
+                    self.status = 'Malformed IMU message ignored.'
+                else:
+                    self.latest.a.decision, self.latest.b.decision = cells[1:]
+            else:
+                attr, scale = table_fields[cells[0]]
+                try:
+                    numbers = [float(value) for value in cells[1:]]
+                    if any(not math.isfinite(value) or value < 0 or
+                           (scale == 1 and value != int(value)) for value in numbers):
+                        raise ValueError()
+                    values = [round(value * scale) for value in numbers]
+                    if any(value > 0xFFFFFFFF for value in values):
+                        raise ValueError()
+                    for algorithm, value in zip((self.latest.a, self.latest.b), values):
+                        setattr(algorithm, attr, value)
+                except (ValueError, OverflowError):
+                    self.status = 'Malformed IMU message ignored.'
+            return True
         header = re.fullmatch(
             rf'IMU #{number}: {number}/{number} samples, {number} Hz, '
             rf'acquisition={number} ms, pause={number} ms, clock={number} Hz', line)
         if header:
-            window = IMUWindow(*map(int, header.groups()))
-            if window.expected == 0 or window.samples > window.expected or window.rate_hz == 0 or window.clock_hz == 0:
-                self.latest = None
-                self.status = 'Invalid IMU recording header.'
-            else:
-                self.latest = window
-                self.status = f'Latest detailed recording: window #{window.number}.'
-            return True
+            return self.start_window(tuple(map(int, header.groups())))
         if line.startswith('IMU #'):
+            self.pending_header = None
             self.latest = None
             self.status = 'Invalid IMU recording header.'
             return True

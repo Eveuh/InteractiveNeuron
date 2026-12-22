@@ -16,6 +16,8 @@ IMU_LOG = (
     'IMU A estimate: active=79000768 nJ, sleep=30000 nJ, total=79030768 nJ\r\n'
     'IMU B estimate: active=79001048 nJ, sleep=30000 nJ, total=79031048 nJ\r\n'
 )
+READABLE_IMU_LOG = '\nIMU #10 | 60/60 samples at 30 Hz | clock=80000000 Hz\nAcquisition: 1975 ms | Nominal pause: 2000 ms\nThresholds (raw counts): A=1200 | B=120\n+---------------------------+----------------+----------------+\n| Measurement               |        A: peak |        B: mean |\n+---------------------------+----------------+----------------+\n| Change (raw counts)       |           6609 |           1126 |\n| Decision                  |         MOVING |         MOVING |\n| Cycles                    |           1525 |           2104 |\n| Time (us)                 |         19.062 |         26.300 |\n| Processing energy (uJ)    |       0.762500 |       1.052000 |\n| Active estimate (uJ)      |      79000.768 |      79001.048 |\n| Nominal sleep (uJ)        |         30.000 |         30.000 |\n| Total estimate (uJ)       |      79030.768 |      79031.048 |\n+---------------------------+----------------+----------------+\nIMU energy model: acquisition + one algorithm + 2000 ms nominal sleep.\n'
+
 NEXT_WINDOW = 'IMU #11: 60/60 samples, 30 Hz, acquisition=2000 ms, pause=2000 ms, clock=80000000 Hz'
 
 
@@ -83,6 +85,30 @@ class IMUParserTests(unittest.TestCase):
         self.assertFalse(parser.consume('t_us,V_m_uV,J_cmd_nA_cm2'))
 
 
+    def test_readable_table_matches_original_message_values(self):
+        from dataclasses import asdict
+        self.assertEqual(asdict(parse_imu(READABLE_IMU_LOG).latest), asdict(parse_imu(IMU_LOG).latest))
+
+    def test_readable_header_clears_previous_data_before_metadata_arrives(self):
+        parser = parse_imu(IMU_LOG)
+        parser.consume(READABLE_IMU_LOG.splitlines()[1])
+        self.assertIsNone(parser.latest)
+        parser.consume(READABLE_IMU_LOG.splitlines()[2])
+        self.assertIsNone(parser.latest.a.feature)
+        self.assertIsNone(parser.latest.b.total_energy_nj)
+
+    def test_readable_table_fragmentation_and_bad_values(self):
+        parser, framer = IMUParser(), LineBuffer()
+        data = READABLE_IMU_LOG.encode()
+        for offset in range(0, len(data), 5):
+            for line in framer.feed(data[offset:offset + 5]):
+                parser.consume(line)
+        self.assertEqual(parser.latest.a.processing_energy_pj, 762500)
+        parser.consume('| Time (us) | NaN | 26.300 |')
+        self.assertEqual(parser.latest.a.time_ns, 19062)
+        self.assertIn('Malformed', parser.status)
+
+
 class IMUTabTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -109,6 +135,19 @@ class IMUTabTests(unittest.TestCase):
         self.assertEqual(self.window.imu_table.rowCount(), 8)
         self.assertIn('A: 1,200', self.window.imu_thresholds.text())
         self.assertIn('B: 120', self.window.imu_thresholds.text())
+
+    def test_readable_uart_table_and_cleaner_labels(self):
+        self.window.load_text(READABLE_IMU_LOG, 'Readable table fixture')
+        self.assertEqual(self.window.imu_table.item(3, 1).text(), '19.062')
+        self.assertEqual(self.window.imu_table.item(7, 2).text(), '79,031.048')
+        self.assertNotIn('real acquisition time', self.window.imu_metadata.text())
+        self.assertNotIn('raw-count change', self.window.imu_thresholds.text())
+        labels = [label.text() for label in self.window.findChildren(QtWidgets.QLabel)]
+        self.assertFalse(any('LED colours identify roles' in text for text in labels))
+        self.assertFalse(any('Energy is estimated, not measured electrically' in text for text in labels))
+        self.assertFalse(hasattr(self.window, 'imu_energy_note'))
+        self.window.receive(b'IMU energy comparison skipped during neuron experiment activity.\r\n')
+        self.assertIn('Energy comparison excluded', self.window.imu_status.text())
 
     def test_compact_status_and_failures_have_no_stale_charts(self):
         self.window.load_text(IMU_LOG, 'IMU test fixture')

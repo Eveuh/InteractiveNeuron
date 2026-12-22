@@ -13,6 +13,7 @@ uint32_t motion_changes(const struct imu_sample *samples, uint32_t count, uint32
   return count - 1U;
 }
 
+// -------- ALGORITHM A ---------
 uint32_t motion_peak(const uint32_t *changes, uint32_t count) {
   if (changes == NULL || count == 0U) return 0U;
   uint32_t peak = 0U;

@@ -55,24 +55,33 @@ class NeuronDrawing(QtWidgets.QWidget):
         scale = min(self.width() / 500, self.height() / 360)
         painter.translate((self.width() - 500 * scale) / 2, (self.height() - 360 * scale) / 2)
         painter.scale(scale, scale)
+        painter.translate(0, 20)
         painter.setPen(QtGui.QPen(QtGui.QColor('#778baa'), 8, QtCore.Qt.PenStyle.SolidLine,
                                  QtCore.Qt.PenCapStyle.RoundCap, QtCore.Qt.PenJoinStyle.RoundJoin))
         branches = (
-            ((262, 105), (280, 68), (300, 45), (305, 23)),
-            ((280, 68), (309, 66), (326, 46)), ((300, 45), (282, 28)),
-            ((237, 100), (231, 67), (219, 40), (205, 24)),
-            ((231, 67), (246, 44), (250, 22)), ((219, 40), (192, 40)),
-            ((205, 115), (167, 91), (140, 73), (115, 61)),
-            ((167, 91), (151, 54), (137, 38)), ((140, 73), (111, 85)),
-            ((265, 185), (292, 214), (325, 244), (350, 278)),
-            ((325, 244), (349, 230), (370, 235)), ((292, 214), (310, 199)),
-            ((240, 190), (240, 227), (238, 260), (230, 291)),
-            ((238, 260), (260, 276)), ((240, 227), (216, 243)),
-            ((205, 178), (180, 207), (144, 237), (105, 280)),
-            ((144, 237), (116, 235)), ((180, 207), (158, 191)),
+            ((262, 185), (280, 222), (300, 245), (305, 267)),
+            ((280, 222), (309, 224), (326, 244)),
+            ((300, 245), (282, 262)),
+            ((237, 190), (231, 223), (219, 250), (205, 266)),
+            ((231, 223), (246, 246), (250, 268)),
+            ((219, 250), (192, 250)),
+            ((205, 175), (167, 199), (140, 217), (115, 229)),
+            ((167, 199), (151, 236), (137, 252)),
+            ((140, 217), (111, 205)),
+            ((265, 105), (292, 76), (325, 46), (350, 12)),
+            ((325, 46), (349, 60), (370, 55)),
+            ((292, 76), (310, 91)),
+            ((240, 100), (240, 63), (238, 30), (230, -1)),
+            ((238, 30), (260, 14)),
+            ((240, 63), (216, 47)),
+            ((205, 112), (180, 83), (144, 53), (105, 10)),
+            ((144, 53), (116, 55)),
+            ((180, 83), (158, 99)),
             ((285, 145), (315, 146), (343, 158), (375, 164), (408, 160), (440, 164), (467, 168)),
-            ((467, 168), (482, 146), (490, 128)), ((467, 168), (486, 181), (492, 202)),
-            ((467, 168), (492, 165)))
+            ((467, 168), (482, 146), (490, 128)),
+            ((467, 168), (486, 181), (492, 202)),
+            ((467, 168), (492, 165)),
+        )
         for points in branches:
             path = QtGui.QPainterPath(QtCore.QPointF(*points[0]))
             for point in points[1:]:
@@ -85,18 +94,26 @@ class NeuronDrawing(QtWidgets.QWidget):
         painter.setPen(QtGui.QColor('#e5edf9'))
         label = '—' if self.voltage is None else f'{self.voltage:.1f}'
         painter.drawText(QtCore.QRectF(203, 143, 74, 36), QtCore.Qt.AlignmentFlag.AlignCenter, f'{label}\nmV')
-        for i, (name, color, x, y) in enumerate((('E1', '#5fdec1', 350, 278),
-                                                ('E2', '#83baff', 105, 280), ('I', '#d69cf5', 230, 291))):
+        for i, (name, color, x, y) in enumerate((('E1', '#5fdec1', 350, 12), ('E2', '#83baff', 105, 10), ('I', '#d69cf5', 230, -1))):
             painter.setBrush(QtGui.QColor(color if self.active[i] else '#233047'))
             painter.setPen(QtGui.QPen(QtGui.QColor(color), 2))
             painter.drawEllipse(QtCore.QPointF(x, y), 14, 14)
-            painter.drawText(QtCore.QRectF(x - 23, y + 17, 46, 22), QtCore.Qt.AlignmentFlag.AlignCenter, name)
-        leds = (('a', 1, 280, 204, '#ff9c8b'), ('b', 2, 240, 211, '#ff9c8b'),
-                ('c', 3, 185, 198, '#ff9c8b'), ('d', 4, 185, 102, '#83baff'),
-                ('e', 5, 235, 84, '#83baff'), ('f', 6, 269, 87, '#83baff'),
-                ('1', 7, 305, 145, '#f3c464'), ('2', 9, 340, 155, '#f3c464'),
-                ('3', 10, 371, 162, '#f3c464'), ('4', 11, 403, 160, '#f3c464'),
-                ('5', 12, 435, 164, '#f3c464'), ('S', 13, 240, 123, '#f3c464'))
+            label_x = x - 63 if name == 'E2' else x + 17
+            painter.drawText(QtCore.QRectF(label_x, y - 11, 46, 22), QtCore.Qt.AlignmentFlag.AlignCenter, name)
+        leds = (
+            ('a', 1, 280, 86, '#ff9c8b'),
+            ('b', 2, 240, 79, '#ff9c8b'),
+            ('c', 3, 185, 92, '#ff9c8b'),
+            ('d', 4, 185, 188, '#83baff'),
+            ('e', 5, 235, 206, '#83baff'),
+            ('f', 6, 269, 203, '#83baff'),
+            ('1', 7, 305, 145, '#f3c464'),
+            ('2', 9, 340, 155, '#f3c464'),
+            ('3', 10, 371, 162, '#f3c464'),
+            ('4', 11, 403, 160, '#f3c464'),
+            ('5', 12, 435, 164, '#f3c464'),
+            ('S', 13, 240, 123, '#f3c464'),
+        )
         painter.setFont(QtGui.QFont('Arial', 12, QtGui.QFont.Weight.Bold))
         for name, bit, x, y, color in leds:
             on = self.led_mask is not None and bool(self.led_mask & (1 << bit))
@@ -114,7 +131,7 @@ class NeuronDrawing(QtWidgets.QWidget):
         painter.setPen(QtGui.QColor('#b7c5da'))
         painter.setFont(QtGui.QFont('Arial', 12))
         caption = 'Voltage held by clamp' if self.clamped else 'Single-compartment model · axon animation illustrative'
-        painter.drawText(QtCore.QRectF(0, 332, 500, 24), QtCore.Qt.AlignmentFlag.AlignCenter, caption)
+        painter.drawText(QtCore.QRectF(0, 312, 500, 24), QtCore.Qt.AlignmentFlag.AlignCenter, caption)
 
 
 class Viewer(QtWidgets.QMainWindow):
@@ -177,7 +194,7 @@ class Viewer(QtWidgets.QMainWindow):
         left.addWidget(self.summary)
         self.drawing = NeuronDrawing()
         left.addWidget(self.drawing)
-        note = QtWidgets.QLabel('a–c: sodium conductance · d–f: potassium conductance\nS: soma spike · 1–5: axon animation\nLED colours identify roles; lit states come from the board.')
+        note = QtWidgets.QLabel('a–c: sodium conductance · d–f: potassium conductance\nS: soma spike · 1–5: axon animation')
         note.setWordWrap(True)
         left.addWidget(note)
         replay = QtWidgets.QHBoxLayout()
@@ -305,15 +322,6 @@ class Viewer(QtWidgets.QMainWindow):
             plot.setMaximumHeight(250)
             charts.addWidget(plot)
         layout.addLayout(charts)
-        self.imu_energy_note = QtWidgets.QLabel()
-        self.imu_energy_note.setWordWrap(True)
-        layout.addWidget(self.imu_energy_note)
-        assumptions = QtWidgets.QLabel('Energy is estimated, not measured electrically. Assumptions: '
-            '0.5 mW/MHz active and 15 µW sleep; the configured pause is treated as nominal sleep. '
-            'Shared preprocessing, UART and interrupt overheads are not separately measured. '
-            'The charts isolate processing costs; the table also includes acquisition and nominal sleep.')
-        assumptions.setWordWrap(True)
-        layout.addWidget(assumptions)
         layout.addStretch()
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
@@ -324,17 +332,19 @@ class Viewer(QtWidgets.QMainWindow):
 
     def update_imu_tab(self):
         window = self.imu_parser.latest
-        self.imu_status.setText(self.imu_parser.status)
+        status = self.imu_parser.status
+        if window is not None and window.energy_note.startswith(('Profiling unavailable', 'Energy comparison excluded')):
+            status += ' ' + window.energy_note
+        self.imu_status.setText(status)
         self.imu_hint.setVisible(window is None)
         self.imu_metadata.setText('Measurements come from the STM32 UART.' if window is None else
             f'Window #{window.number} · {window.samples}/{window.expected} samples · {window.rate_hz} Hz · '
             f'acquisition {window.acquisition_ms} ms · pause {window.pause_ms} ms · '
-            f'clock {window.clock_hz / 1000000:g} MHz · real acquisition time')
-        self.imu_energy_note.setText(window.energy_note if window is not None else 'Detailed measurements unavailable.')
+            f'clock {window.clock_hz / 1000000:g} MHz')
         algorithms = (window.a, window.b) if window is not None else (None, None)
         thresholds = ['—' if algorithm is None or algorithm.threshold is None else f'{algorithm.threshold:,}'
                       for algorithm in algorithms]
-        self.imu_thresholds.setText(f'Threshold settings · A: {thresholds[0]} · B: {thresholds[1]} · raw-count change')
+        self.imu_thresholds.setText(f'Threshold settings · A: {thresholds[0]} · B: {thresholds[1]}')
         self.imu_thresholds.setVisible(any(value != '—' for value in thresholds))
         for column, algorithm in enumerate(algorithms, 1):
             values = ['—'] * 8

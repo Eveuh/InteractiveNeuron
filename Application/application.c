@@ -609,6 +609,12 @@ static void run_synaptic_test(uint8_t inputs) {
   print_voltage_trace(0.0f);
 }
 
+static void print_imu_decimal(const char *label, uint32_t a, uint32_t b) {
+  printf("| %-25s | %10lu.%03lu | %10lu.%03lu |\r\n", label,
+         (unsigned long)(a / 1000U), (unsigned long)(a % 1000U),
+         (unsigned long)(b / 1000U), (unsigned long)(b % 1000U));
+}
+
 static void print_imu_report(const ImuReport *report) {
   if (!report->initialized) {
     printf("IMU initialization failed; neuron controls remain available.\r\n");
@@ -626,34 +632,50 @@ static void print_imu_report(const ImuReport *report) {
     }
     return;
   }
-  printf("IMU #%lu: %lu/%lu samples, %lu Hz, acquisition=%lu ms, pause=%lu ms, clock=%lu Hz\r\n",
+
+  printf("\r\nIMU #%lu | %lu/%lu samples at %lu Hz | clock=%lu Hz\r\n",
          (unsigned long)report->sequence, (unsigned long)report->count, (unsigned long)IMU_SAMPLE_COUNT,
-         (unsigned long)IMU_SAMPLE_RATE_HZ, (unsigned long)report->acquisition_ms, (unsigned long)IMU_PAUSE_MS,
-         (unsigned long)report->core_hz);
-  printf("IMU motion: A peak=%lu/%lu -> %s; B mean=%lu/%lu -> %s (raw-count changes)\r\n", (unsigned long)report->peak,
-         (unsigned long)IMU_PEAK_THRESHOLD, report->peak >= IMU_PEAK_THRESHOLD ? "MOVING" : "STILL",
-         (unsigned long)report->mean, (unsigned long)IMU_MEAN_THRESHOLD,
+         (unsigned long)IMU_SAMPLE_RATE_HZ, (unsigned long)report->core_hz);
+  printf("Acquisition: %lu ms | Nominal pause: %lu ms\r\n",
+         (unsigned long)report->acquisition_ms, (unsigned long)IMU_PAUSE_MS);
+  printf("Thresholds (raw counts): A=%lu | B=%lu\r\n",
+         (unsigned long)IMU_PEAK_THRESHOLD, (unsigned long)IMU_MEAN_THRESHOLD);
+  printf("+---------------------------+----------------+----------------+\r\n");
+  printf("| %-25s | %14s | %14s |\r\n", "Measurement", "A: peak", "B: mean");
+  printf("+---------------------------+----------------+----------------+\r\n");
+  printf("| %-25s | %14lu | %14lu |\r\n", "Change (raw counts)",
+         (unsigned long)report->peak, (unsigned long)report->mean);
+  printf("| %-25s | %14s | %14s |\r\n", "Decision",
+         report->peak >= IMU_PEAK_THRESHOLD ? "MOVING" : "STILL",
          report->mean >= IMU_MEAN_THRESHOLD ? "MOVING" : "STILL");
   if (report->profiling_available && report->core_hz != 0U) {
-    printf("IMU A: %lu cycles, %lu ns, %lu pJ; B: %lu cycles, %lu ns, %lu pJ\r\n", (unsigned long)report->peak_cycles,
-           (unsigned long)((uint64_t)report->peak_cycles * 1000000000U / report->core_hz),
-           (unsigned long)((uint64_t)report->peak_cycles * 500U), (unsigned long)report->mean_cycles,
-           (unsigned long)((uint64_t)report->mean_cycles * 1000000000U / report->core_hz),
-           (unsigned long)((uint64_t)report->mean_cycles * 500U));
-  } else
-    printf("IMU profiling unavailable: cycle counter did not advance.\r\n");
-  if (report->profiling_available && !report->experiment_active) {
-    printf("IMU energy model: acquisition + one algorithm + %lu ms nominal sleep.\r\n", (unsigned long)IMU_PAUSE_MS);
-    printf("IMU A estimate: active=%lu nJ, sleep=%lu nJ, total=%lu nJ\r\n",
-           (unsigned long)lroundf(report->power_a.active_energy_uj * 1000.0f),
-           (unsigned long)lroundf(report->power_a.sleep_energy_uj * 1000.0f),
-           (unsigned long)lroundf(report->power_a.total_energy_uj * 1000.0f));
-    printf("IMU B estimate: active=%lu nJ, sleep=%lu nJ, total=%lu nJ\r\n",
-           (unsigned long)lroundf(report->power_b.active_energy_uj * 1000.0f),
-           (unsigned long)lroundf(report->power_b.sleep_energy_uj * 1000.0f),
-           (unsigned long)lroundf(report->power_b.total_energy_uj * 1000.0f));
+    printf("| %-25s | %14lu | %14lu |\r\n", "Cycles",
+           (unsigned long)report->peak_cycles, (unsigned long)report->mean_cycles);
+    uint32_t time_a_ns = (uint32_t)((uint64_t)report->peak_cycles * 1000000000U / report->core_hz);
+    uint32_t time_b_ns = (uint32_t)((uint64_t)report->mean_cycles * 1000000000U / report->core_hz);
+    print_imu_decimal("Time (us)", time_a_ns, time_b_ns);
+    uint32_t energy_a_pj = (uint32_t)((uint64_t)report->peak_cycles * 500U);
+    uint32_t energy_b_pj = (uint32_t)((uint64_t)report->mean_cycles * 500U);
+    printf("| %-25s | %7lu.%06lu | %7lu.%06lu |\r\n", "Processing energy (uJ)",
+           (unsigned long)(energy_a_pj / 1000000U), (unsigned long)(energy_a_pj % 1000000U),
+           (unsigned long)(energy_b_pj / 1000000U), (unsigned long)(energy_b_pj % 1000000U));
+    if (!report->experiment_active) {
+      print_imu_decimal("Active estimate (uJ)", (uint32_t)lroundf(report->power_a.active_energy_uj * 1000.0f),
+                        (uint32_t)lroundf(report->power_b.active_energy_uj * 1000.0f));
+      print_imu_decimal("Nominal sleep (uJ)", (uint32_t)lroundf(report->power_a.sleep_energy_uj * 1000.0f),
+                        (uint32_t)lroundf(report->power_b.sleep_energy_uj * 1000.0f));
+      print_imu_decimal("Total estimate (uJ)", (uint32_t)lroundf(report->power_a.total_energy_uj * 1000.0f),
+                        (uint32_t)lroundf(report->power_b.total_energy_uj * 1000.0f));
+    }
+  }
+  printf("+---------------------------+----------------+----------------+\r\n");
+  if (!report->profiling_available || report->core_hz == 0U) {
+    printf("IMU profiling unavailable: cycle counter or clock unavailable.\r\n");
   } else if (report->experiment_active) {
     printf("IMU energy comparison skipped during neuron experiment activity.\r\n");
+  } else {
+    printf("IMU energy model: acquisition + one algorithm + %lu ms nominal sleep.\r\n",
+           (unsigned long)IMU_PAUSE_MS);
   }
 }
 
