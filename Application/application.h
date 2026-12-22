@@ -1,6 +1,6 @@
 /**
  * @file application.h
- * @brief Application main header.
+ * @brief application entry point (tasks + scheduler)
  * @author Philipp Schilk, 2024
  */
 #ifndef APP_MAIN_H_
@@ -13,5 +13,6 @@
  * it never returns and hands control to FreeRTOS. If initialization fails, it returns
  * an error code.
  */
+// create both tasks + start the scheduler (no normal return)
 int app_main(void);
 #endif /* APP_MAIN_H_ */

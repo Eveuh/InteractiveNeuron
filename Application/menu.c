@@ -1,6 +1,6 @@
 /**
  * @file menu.c
- * @brief handle the menu and the mode selection
+ * @brief experiment selection + boxed uart menu
  * @author Eve Marceau
  */
 
@@ -9,6 +9,7 @@
 #include <math.h>
 #include <stdio.h>
 
+// default config (current clamp + current pulse)
 void menu_init(MenuState *menu) {
   menu->running_modes.clamp = CURRENT_CLAMP;
   menu->running_modes.stimulus = ELECTRICAL;
@@ -21,28 +22,34 @@ void menu_init(MenuState *menu) {
   menu->potentiometer_valid = false;
 }
 
+// accept the choice + move to the next screen
 void menu_enter(MenuState *menu) {
   switch (menu->screen) {
     case SHOW_SELECTION:
+      // edit a copy of the running config
       menu->selected_modes = menu->running_modes;
       menu->highlighted_modes = menu->running_modes;
       menu->screen = SELECT_CLAMP;
       break;
     case SELECT_CLAMP:
+      // accept clamp (not applied yet)
       menu->selected_modes.clamp = menu->highlighted_modes.clamp;
       menu->screen = SELECT_STIMULUS;
       break;
     case SELECT_STIMULUS:
+      // accept stimulus (not applied yet)
       menu->selected_modes.stimulus = menu->highlighted_modes.stimulus;
       menu->screen = CONFIRM_SELECTION;
       break;
     case CONFIRM_SELECTION:
+      // final confirmation (apply both choices)
       menu->running_modes = menu->selected_modes;
       menu->screen = SHOW_SELECTION;
       break;
   };
 }
 
+// previous option (wrap at the first one)
 void menu_up(MenuState *menu) {
   switch (menu->screen) {
     case SHOW_SELECTION:
@@ -68,6 +75,7 @@ void menu_up(MenuState *menu) {
   };
 }
 
+// next option (wrap at the last one)
 void menu_down(MenuState *menu) {
   switch (menu->screen) {
     case SHOW_SELECTION:
@@ -93,6 +101,7 @@ void menu_down(MenuState *menu) {
   };
 }
 
+// clamp value to display text
 static const char *clamp_name(Clamp clamp) {
   switch (clamp) {
     case CURRENT_CLAMP:
@@ -104,6 +113,7 @@ static const char *clamp_name(Clamp clamp) {
   }
 }
 
+// experiment name (depends on clamp + stimulus)
 static const char *stimulus_name(Stimulus stimulus, Clamp clamp) {
   switch (stimulus) {
     case ELECTRICAL:
@@ -121,14 +131,19 @@ static const char *stimulus_name(Stimulus stimulus, Clamp clamp) {
 }
 
 // Each row has 46 content characters, with one space on each side.
+// horizontal border of the uart box
 static void menu_border(void) { printf("+------------------------------------------------+\r\n"); }
 
+// one text row (padded or cut to fit)
 static void menu_line(const char *text) { printf("| %-46.46s |\r\n", text); }
 
+// label + value in aligned columns
 static void menu_field(const char *label, const char *value) { printf("| %-12.12s%-34.34s |\r\n", label, value); }
 
+// one option + selection marker
 static void menu_option(char marker, const char *text) { printf("| %c %-44.44s |\r\n", marker, text); }
 
+// print the cached pot setting + units + protocol
 static void menu_command(const MenuState *menu) {
   if (!menu->potentiometer_valid) {
     menu_line("Potentiometer: ADC unavailable");
@@ -138,6 +153,7 @@ static void menu_command(const MenuState *menu) {
   bool current = menu->running_modes.clamp == CURRENT_CLAMP;
   float command =
       current ? potentiometer_current(menu->potentiometer_raw) : potentiometer_voltage(menu->potentiometer_raw);
+  // three decimal places using integers (no float printf)
   long milli = (long)lroundf(command * 1000.0f);
   long magnitude = milli < 0 ? -milli : milli;
   snprintf(text, sizeof(text), "%s%ld.%03ld %s", milli < 0 ? "-" : "", magnitude / 1000L, magnitude % 1000L,
@@ -152,6 +168,7 @@ static void menu_command(const MenuState *menu) {
   }
 }
 
+// print the current screen + available controls
 void menu_print(const MenuState *menu) {
   printf("\r\n");
   menu_border();
@@ -166,6 +183,7 @@ void menu_print(const MenuState *menu) {
       if (menu->running_modes.stimulus == ELECTRICAL) {
         menu_command(menu);
       } else if (menu->running_modes.stimulus == SYNAPTIC || menu->running_modes.stimulus == SYNAPTIC_LIVE) {
+        // synaptic current clamp uses no electrode current
         if (menu->running_modes.clamp == CURRENT_CLAMP) menu_field("Electrode:", "0 uA/cm2");
         else menu_command(menu);
         if (menu->running_modes.stimulus == SYNAPTIC_LIVE) {
@@ -180,6 +198,7 @@ void menu_print(const MenuState *menu) {
 
       menu_line("");
       menu_border();
+      // show pot instructions only when it sets a command
       if (menu->running_modes.stimulus == ELECTRICAL) {
         menu_line(menu->running_modes.clamp == CURRENT_CLAMP
                       ? "POTI: Choose the current-pulse amplitude"

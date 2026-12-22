@@ -1,4 +1,6 @@
 /**
+ * @file hardware_map.h
+ * @brief prototype pins + touch roles + led output bits
  * Physical wiring
  * Chip A receives STM32 DATA; chip B receives A's serial output.
  */
@@ -25,6 +27,7 @@
 #define HW_TOUCH_E2_PIN     HW_TOUCH_T3_PIN // E2 -> PA8.
 #define HW_TOUCH_I_PIN      HW_TOUCH_T2_PIN // I  -> PA1.
 
+// bit positions in the shifted word (not chip pin numbers)
 enum {
   HW_LED_A_BIT = 1,       // Label a: A Q1, pin 1.
   HW_LED_B_BIT = 2,       // Label b: A Q2, pin 2.
@@ -40,6 +43,7 @@ enum {
   HW_SOMA_LED_BIT = 13    // Soma: B Q5, pin 5; mask 0x2000.
 };
 
+// convert a bit position to its output mask
 #define HW_LED_MASK(bit) ((uint16_t)(UINT32_C(1) << (bit)))
 
 // Unused outputs: A Q0 (bit 0), B Q0 (bit 8), B Q6/Q7 (bits 14/15).

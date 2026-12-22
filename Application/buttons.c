@@ -1,6 +1,6 @@
 /**
  * @file buttons.c
- * @brief handle PBL shield buttons
+ * @brief old button-polling example (not the active menu task)
  * @author Eve Marceau
  */
 
@@ -10,6 +10,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+// old sequential button test (not created by app_main)
 void task_btn_entry(void *args) {
   UNUSED(args);
 
