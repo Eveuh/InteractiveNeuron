@@ -25,7 +25,7 @@ PowerEstimate power_estimate(uint32_t acquisition_ms, uint32_t processing_cycles
   // active = acquisition + processing (sleep = nominal pause)
   estimate.active_ms = acquisition_ms + processing_ms;
   estimate.sleep_ms = sleep_ms;
-  // milliwatts * milliseconds = microjoules
+  // mW * ms = µJ
   estimate.active_energy_uj = active_power_mw * estimate.active_ms;
   estimate.sleep_energy_uj = sleep_power_mw * estimate.sleep_ms;
   estimate.total_energy_uj = estimate.active_energy_uj + estimate.sleep_energy_uj;

@@ -412,7 +412,6 @@ void Error_Handler(void) {
   __disable_irq();
 
   // Reset UART if anything was in progress:
-
   HAL_UART_Abort(&huart2);
 
   HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_SET);
